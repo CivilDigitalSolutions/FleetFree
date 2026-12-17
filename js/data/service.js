@@ -19,12 +19,13 @@ import {
 } from '../core/offroad-rules.js';
 import { DEFAULT_AVAILABILITY_CODES, DEFAULT_POSTING_TYPES, DEFAULT_ASSET_TYPES } from '../core/defaults.js';
 import {
-  HttpError, bad, forbidden, notFound, conflict, str, optInt, id, colour,
+  HttpError, bad, forbidden, notFound, conflict, str, optInt, id, colour, Download,
 } from './http.js';
+import { makeSnapshot } from './ops.js';
 import {
   readRange, listTeams, listCodes, codeIndex, listPostingTypes, listAssetTypes, offroadReasons,
   lockdownsBetween, holidaysBetween, listVehicles, findVehicle, allocationsBetween, allocationChanges,
-  teamAvailability, assetsForVehicles, postingsBetween, settings, cellKey, codeAt, live,
+  teamAvailability, assetsForVehicles, postingsBetween, settings, cellKey, codeAt, live, backupPublishers,
 } from './queries.js';
 import { spreadsheetRoutes } from '../sheets/routes.js';
 
@@ -126,7 +127,9 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       members: members.sort((a, b) => a.name.localeCompare(b.name)),
       settings: s,
       isPublisher: s.publisher === store.me.id,
+      isBackupPublisher: backupPublishers(s).includes(store.me.id),
       publisherName: s.publisher ? store.memberName(s.publisher) : null,
+      backupPublishers: backupPublishers(s).map((id) => ({ id, name: store.memberName(id) })),
       snapshot: store.snapshot ? { madeAt: store.snapshot.madeAt, madeBy: store.memberName(store.snapshot.madeBy), gen: store.snapshot.gen } : null,
       pendingChanges: store.ops.length,
     };
@@ -146,6 +149,13 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       const p = b.publisher || null;
       if (p && !store.members.has(p) && p !== store.me.id) throw bad('Unknown team member');
       fields.publisher = p;
+    }
+    if ('backupPublishers' in b) {
+      const list = (Array.isArray(b.backupPublishers) ? b.backupPublishers : String(b.backupPublishers || '').split(','))
+        .map((x) => String(x).trim()).filter(Boolean);
+      for (const p of list) if (!store.members.has(p) && p !== store.me.id) throw bad('Unknown team member');
+      const primary = 'publisher' in fields ? fields.publisher : cur.publisher;
+      fields.backupPublishers = [...new Set(list)].filter((p) => p !== primary).slice(0, 5).join(',');
     }
     if ('publishFile' in b) {
       let f = str(b.publishFile, 80).replace(/[\\/:*?"<>|]/g, '');
@@ -200,8 +210,27 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       const reasons = unfitReasons(byVehicle.get(v.id) || [], now);
       if (reasons.length) unfit[v.id] = reasons;
     }
+    // Each vehicle's items, one summary per item type, for the plan's item
+    // columns: how many it carries, the worst state among them, and the
+    // earliest expiry.
+    const RANK = { expired: 3, due: 2, ok: 1 };
+    const items = {};
+    for (const [vid, list] of byVehicle) {
+      const per = {};
+      for (const a of list) {
+        const st = assetStatus(a.expiresOn, a.warnDays, now);
+        const p = per[a.assetTypeId] ??= { n: 0, status: null, next: null, positions: [] };
+        p.n++;
+        if (st && (RANK[st] > (RANK[p.status] || 0))) p.status = st;
+        if (a.expiresOn && (!p.next || a.expiresOn < p.next)) p.next = a.expiresOn;
+        if (a.position) p.positions.push(a.position);
+      }
+      items[vid] = per;
+    }
+    const itemTypes = listAssetTypes(S()).filter((t) => t.active)
+      .map((t) => ({ id: t.id, code: t.code || t.name.slice(0, 3), name: t.name, safetyCritical: t.safetyCritical }));
     return {
-      from, to, today: now, teams, vehicles, allocations, counts, below, unfit,
+      from, to, today: now, teams, vehicles, allocations, counts, below, unfit, items, itemTypes,
       holidays: holidaysBetween(S(), from, to),
       lockdowns: lockdownsBetween(S(), from, to),
     };
@@ -864,6 +893,16 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     emit({ type: 'offroad' });
     const [request] = withActions([requestOut(getRequest(r.id))]);
     return { request };
+  });
+
+  // ── Backup ───────────────────────────────────────────────────────────────
+
+  // The whole fleet as one file, in the same form as a snapshot, so "Start
+  // from a backup" can open it.
+  on('GET', '/backup', () => {
+    const snap = makeSnapshot({ state: S(), upTo: store.upTo || {}, by: store.me.id });
+    const name = `${slug(settings(S()).name)}-backup-${today()}.json`;
+    return new Download(JSON.stringify(snap), { filename: name, type: 'application/json' });
   });
 
   // ── History ──────────────────────────────────────────────────────────────

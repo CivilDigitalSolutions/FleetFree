@@ -30,8 +30,10 @@ export async function render(root) {
     span: SPANS.some(([d]) => d === saved.span) ? saved.span : (innerWidth < 700 ? 14 : 28),
     teams: Array.isArray(saved.teams) ? saved.teams : [],
     q: '',
+    showItems: saved.showItems ?? false, // a column per item type, as Duty Planning shows accreditations
+    itemFilter: typeof saved.itemFilter === 'string' ? saved.itemFilter : '', // '', 'attention', 'none' or 't:<type id>'
   };
-  const persist = () => store.set('plan', { span: v.span, teams: v.teams });
+  const persist = () => store.set('plan', { span: v.span, teams: v.teams, showItems: v.showItems, itemFilter: v.itemFilter });
 
   let data = null;
   let dates = [];
@@ -63,6 +65,13 @@ export async function render(root) {
             <summary class="btn">Teams</summary>
             <div class="dropdown-pop"></div>
           </details>
+          <details class="dropdown item-filter">
+            <summary class="btn">Items</summary>
+            <div class="dropdown-pop">
+              <label class="check"><input type="checkbox" data-f="showItems" /> Show item columns</label>
+              <label class="item-filter-sel">Vehicles to show<select data-f="itemFilter"></select></label>
+            </div>
+          </details>
           <input type="search" placeholder="Fleet no. or registration" data-f="q" aria-label="Find a vehicle" />
           <button class="btn" data-act="legend">Key</button>
           ${planner ? html`<button class="btn" data-act="pattern">Apply pattern…</button>` : ''}
@@ -85,6 +94,27 @@ export async function render(root) {
       ${teams.map((t) => html`<label class="check"><input type="checkbox" value="${t.id}" ${v.teams.includes(t.id) ? 'checked' : ''} /> ${t.name}</label>`)}`;
     $('.team-filter summary', root).textContent = v.teams.length ? `Teams (${v.teams.length})` : 'All teams';
   };
+  const renderItemFilter = () => {
+    const types = data?.itemTypes || [];
+    if (v.itemFilter.startsWith('t:') && data && !types.some((t) => `t:${t.id}` === v.itemFilter)) v.itemFilter = '';
+    $('[data-f=showItems]', root).checked = v.showItems;
+    $('[data-f=itemFilter]', root).innerHTML = html`
+      <option value="">All vehicles</option>
+      <option value="attention">With an item expired or due soon</option>
+      <option value="none">Carrying no items</option>
+      ${types.map((t) => html`<option value="t:${t.id}">Carrying ${t.name}</option>`)}`;
+    $('[data-f=itemFilter]', root).value = v.itemFilter;
+    const sum = $('.item-filter summary', root);
+    sum.textContent = v.itemFilter ? 'Items (filtered)' : v.showItems ? 'Items (shown)' : 'Items';
+    sum.classList.toggle('on', !!(v.showItems || v.itemFilter));
+  };
+  $('.item-filter', root).addEventListener('change', (e) => {
+    if (e.target.dataset.f === 'showItems') v.showItems = e.target.checked;
+    else if (e.target.dataset.f === 'itemFilter') v.itemFilter = e.target.value;
+    renderItemFilter();
+    persist();
+    draw();
+  });
   $('.team-filter', root).addEventListener('change', (e) => {
     const val = e.target.value;
     if (!val) v.teams = [];
@@ -120,6 +150,8 @@ export async function render(root) {
       load().then(scrollToToday);
     } else if (act === 'legend') showLegend();
     else if (act === 'pattern') showPattern();
+    const itemCell = e.target.closest('[data-vehicle-items]');
+    if (itemCell) location.hash = `#/items/${itemCell.dataset.vehicleItems}`;
     const veh = e.target.closest('[data-vehicle]');
     if (veh) showVehicle(Number(veh.dataset.vehicle));
   });
@@ -140,6 +172,7 @@ export async function render(root) {
       $('.range-label', root).textContent = `${fmtDate(from, 'dm')} – ${fmtDate(to, 'dmy')}`;
       $('.date-jump', root).value = from;
       renderTeamFilter();
+      renderItemFilter();
       draw({ keepSel: quiet });
     } catch (e) {
       table.innerHTML = html`<tbody><tr><td class="empty">${e.message}</td></tr></tbody>`;
@@ -160,16 +193,23 @@ export async function render(root) {
 
   /** Teams and their vehicles, as filtered. Vehicles with no team come last. */
   function groups() {
-    const match = (veh) => !v.q
+    const itemsOk = (veh) => {
+      if (!v.itemFilter) return true;
+      const per = data.items?.[veh.id] || {};
+      if (v.itemFilter === 'attention') return Object.values(per).some((p) => p.status === 'expired' || p.status === 'due');
+      if (v.itemFilter === 'none') return !Object.keys(per).length;
+      return !!per[v.itemFilter.slice(2)];
+    };
+    const match = (veh) => itemsOk(veh) && (!v.q
       || veh.fleetNumber.toLowerCase().replace(/\s+/g, '').includes(v.q)
-      || (veh.registration || '').toLowerCase().includes(v.q);
+      || (veh.registration || '').toLowerCase().includes(v.q));
     const teams = data.teams.filter((t) => !v.teams.length || v.teams.includes(t.id));
     const out = teams.map((t) => ({ team: t, vehicles: data.vehicles.filter((x) => x.teamId === t.id && match(x)) }));
     if (!v.teams.length) {
       const loose = data.vehicles.filter((x) => x.teamId == null && match(x));
       if (loose.length) out.push({ team: null, vehicles: loose });
     }
-    return out.filter((g) => g.vehicles.length || (!v.q && g.team));
+    return out.filter((g) => g.vehicles.length || (!v.q && !v.itemFilter && g.team));
   }
 
   const locksOn = (d, teamId) => data.lockdowns.filter(
@@ -190,6 +230,21 @@ export async function render(root) {
     return `<td class="${cls}" data-r="${r}" data-c="${c}" style="${cellStyle(a.c)}" title="${esc(title)}">${a.c === '*' ? '–' : esc(a.c)}</td>`;
   }
 
+  const ITEM_MARK = { expired: '✗', due: '!', ok: '✓' };
+  const ITEM_WORD = { expired: 'expired', due: 'due soon', ok: 'in date' };
+  // Item columns are frozen beside the vehicle names, so they stay in view
+  // while the days scroll. Each is ITEM_W wide, so column i sits at a known offset.
+  const ITEM_W = 38;
+  const pin = (i) => `style="left:calc(var(--name-w) + ${i * ITEM_W}px)"`;
+  function itemCell(veh, t, i) {
+    const p = data.items?.[veh.id]?.[t.id];
+    if (!p) return `<td class="fx acc ic none" ${pin(i)} title="${esc(`${veh.fleetNumber}: no ${t.name}`)}"></td>`;
+    const what = `${t.name}: ${plural(p.n, 'item')}${p.positions.length ? ` (${p.positions.join(', ')})` : ''}`;
+    const when = p.next ? `${p.status === 'expired' ? 'expired' : 'next expires'} ${fmtDate(p.next)}` : 'no expiry date';
+    const title = `${veh.fleetNumber} · ${what} · ${p.status ? ITEM_WORD[p.status] + ', ' : ''}${when}`;
+    return `<td class="fx acc ic ${p.status || 'nodate'}" ${pin(i)} data-vehicle-items="${veh.id}" title="${esc(title)}">${p.status ? ITEM_MARK[p.status] : '•'}${p.n > 1 ? `<small>${p.n}</small>` : ''}</td>`;
+  }
+
   function countTitle(t, d, n) {
     const parts = [`${n} available${t.minAvailable != null ? ` (minimum ${t.minAvailable})` : ''}`];
     if (data.holidays[d]) parts.push(data.holidays[d]);
@@ -201,7 +256,10 @@ export async function render(root) {
     if (!data) return;
     const keep = keepSel ? sel : null;
     setSel(null);
+    const itemCols = v.showItems ? (data.itemTypes || []) : [];
+    const blankItems = itemCols.map((t, i) => `<td class="fx ic" ${pin(i)}></td>`).join('');
     let h = '<thead><tr><th class="name corner" rowspan="2">Vehicle</th>';
+    itemCols.forEach((t, i) => { h += `<th class="fx acc-h ic" ${pin(i)} rowspan="2" scope="col" title="${esc(t.name)}${t.safetyCritical ? ' (safety critical)' : ''}"><span>${esc(t.code)}</span></th>`; });
     for (let i = 0; i < dates.length;) {
       const m = dates[i].slice(0, 7);
       let n = 0;
@@ -226,7 +284,7 @@ export async function render(root) {
       body += '<tbody class="team">';
       if (t) {
         const meta = [plural(t.vehicles, 'vehicle'), t.minAvailable != null ? `min ${t.minAvailable}` : null].filter(Boolean).join(' · ');
-        body += `<tr class="team-row"><th class="name" scope="rowgroup"><div class="team-name">${t.color ? `<span class="swatch" style="background:${esc(t.color)}"></span>` : ''}${esc(t.name)}</div><div class="team-meta">${esc(meta)}</div></th>`;
+        body += `<tr class="team-row"><th class="name" scope="rowgroup"><div class="team-name">${t.color ? `<span class="swatch" style="background:${esc(t.color)}"></span>` : ''}${esc(t.name)}</div><div class="team-meta">${esc(meta)}</div></th>${blankItems}`;
         const below = new Set(data.below[t.id] || []);
         dates.forEach((d, ci) => {
           const n = data.counts[t.id]?.[ci] ?? 0;
@@ -236,7 +294,7 @@ export async function render(root) {
         });
         body += '</tr>';
       } else {
-        body += `<tr class="team-row"><th class="name" scope="rowgroup"><div class="team-name">No team</div><div class="team-meta">Not counted against any team</div></th>${dates.map((d) => `<td class="cnt${isWeekend(d) ? ' we' : ''}"></td>`).join('')}</tr>`;
+        body += `<tr class="team-row"><th class="name" scope="rowgroup"><div class="team-name">No team</div><div class="team-meta">Not counted against any team</div></th>${blankItems}${dates.map((d) => `<td class="cnt${isWeekend(d) ? ' we' : ''}"></td>`).join('')}</tr>`;
       }
       for (const veh of g.vehicles) {
         const r = rows.length;
@@ -244,16 +302,19 @@ export async function render(root) {
         const unfit = data.unfit[veh.id];
         const sub = veh.restricted && !veh.registration ? 'Restricted' : [veh.registration, veh.model].filter(Boolean).join(' · ');
         body += `<tr class="person vehicle${unfit ? ' unfit' : ''}"><th class="name" scope="row"><button class="linkish" data-vehicle="${veh.id}"${unfit ? ` title="${esc(`Unfit for duty: ${unfit.join('; ')}`)}"` : ''}><span class="nm">${esc(veh.fleetNumber)}</span>${veh.restricted ? '<span class="flag flag-restricted" title="Restricted vehicle">R</span>' : ''}${unfit ? '<span class="flag flag-unfit" aria-label="Unfit for duty">!</span>' : ''}<small class="sub">${esc(sub)}</small></button></th>`;
+        itemCols.forEach((t, i) => { body += itemCell(veh, t, i); });
         dates.forEach((d, c) => { body += cellHtml(veh, d, r, c); });
         body += '</tr>';
       }
       body += '</tbody>';
     }
     if (!rows.length) {
-      body = `<tbody><tr><td class="empty" colspan="${dates.length + 1}">${data.vehicles.length ? 'No vehicles match.' : 'No vehicles yet.'}${!data.vehicles.length && planner ? ' Add them under Manage → Vehicles.' : ''}</td></tr></tbody>`;
+      body = `<tbody><tr><td class="empty" colspan="${dates.length + 1 + itemCols.length}">${data.vehicles.length ? 'No vehicles match.' : 'No vehicles yet.'}${!data.vehicles.length && planner ? ' Add them under Manage → Vehicles.' : ''}</td></tr></tbody>`;
     }
-    const foot = `<tfoot><tr><th class="name">Available</th>${totals.map((n, ci) => `<td class="cnt${isWeekend(dates[ci]) ? ' we' : ''}">${n}</td>`).join('')}</tr></tfoot>`;
+    const foot = `<tfoot><tr><th class="name">Available</th>${blankItems}${totals.map((n, ci) => `<td class="cnt${isWeekend(dates[ci]) ? ' we' : ''}">${n}</td>`).join('')}</tr></tfoot>`;
     table.innerHTML = h + body + foot;
+    // Moving with the keyboard scrolls the cell into view clear of the frozen columns.
+    wrap.style.scrollPaddingLeft = `calc(var(--name-w) + ${itemCols.length * ITEM_W}px)`;
     table.classList.toggle('editable', planner);
     cellEls = $$('td.c', table);
     rowOf = new Map(rows.map((veh, i) => [veh.id, i]));
@@ -282,7 +343,8 @@ export async function render(root) {
 
   function scrollToToday() {
     const th = $(`th.d[data-date="${today}"]`, table);
-    if (th) wrap.scrollLeft = Math.max(0, th.offsetLeft - $('th.corner', table).offsetWidth - 40);
+    const frozen = $('th.corner', table).offsetWidth + table.querySelectorAll('th.ic').length * ITEM_W;
+    if (th) wrap.scrollLeft = Math.max(0, th.offsetLeft - frozen - 40);
   }
 
   // ---- selection ----

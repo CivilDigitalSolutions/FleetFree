@@ -65,19 +65,34 @@ const labels = (keys) => keys.map((k) => LABELS[k] || k).join(', ');
 const normReg = (s) => s.replace(/\s+/g, '').toUpperCase();
 const lower = (s) => s.toLowerCase();
 
-/** Collects what a preview reports, keeping the lists to a readable length. */
+/**
+ * Collects what a preview reports, keeping the lists to a readable length.
+ * The counts are of every row, listed or not, so the person can check that
+ * the whole file was read. A problem naming its row ("Row 7: …") is also
+ * listed against that row, so the preview can show it in place.
+ */
+const ROW_OF = /^Row (\d+): /;
 function report() {
+  const problemRows = new Set();
   const r = {
     rows: [],
     errors: [],
     warnings: [],
     errorCount: 0,
+    counts: { create: 0, update: 0, unchanged: 0, skip: 0, problem: 0 },
     row(row, action, label, detail = '') {
+      r.counts[action] = (r.counts[action] || 0) + 1;
       if (r.rows.length < MAX_LISTED) r.rows.push({ row, action, label, detail });
     },
     error(msg) {
       r.errorCount++;
       if (r.errors.length < MAX_LISTED) r.errors.push(msg);
+      const m = ROW_OF.exec(msg);
+      if (m) {
+        const row = Number(m[1]);
+        if (!problemRows.has(row)) { problemRows.add(row); r.counts.problem++; }
+        if (r.rows.length < MAX_LISTED) r.rows.push({ row, action: 'problem', label: '', detail: msg.slice(m[0].length) });
+      }
     },
     warn(msg) {
       if (r.warnings.length < MAX_LISTED) r.warnings.push(msg);
@@ -90,10 +105,12 @@ const finish = (r, kind, sheet, summary) => ({
   kind,
   sheet: sheet.name,
   summary,
-  rows: r.rows,
+  rows: r.rows.sort((a, b) => a.row - b.row),
   errors: r.errors,
   errorCount: r.errorCount,
   warnings: r.warnings,
+  counts: r.counts,
+  rowsRead: Object.values(r.counts).reduce((a, b) => a + b, 0),
 });
 
 function needSheet(sheets, names) {

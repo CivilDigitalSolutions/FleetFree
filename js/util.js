@@ -78,6 +78,11 @@ export function toast(message, kind = 'info', ms = 3500) {
  * Open a modal dialog. `body` is an html() result; returns the <dialog> element.
  * Resolves `closed` promise with dialog.returnValue.
  */
+const outside = (d, e) => {
+  const r = d.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+};
+
 export function dialog(title, body, { wide = false, actions = '' } = {}) {
   const d = document.createElement('dialog');
   d.className = wide ? 'wide' : '';
@@ -87,6 +92,15 @@ export function dialog(title, body, { wide = false, actions = '' } = {}) {
     ${actions ? `<footer>${actions}</footer>` : ''}
   </form>`;
   document.body.append(d);
+  // A click on the shaded background cancels, like the ✕. Only when the press
+  // started there too: dragging to select text in a field and letting go
+  // outside the box must not throw away what was typed.
+  let downOutside = false;
+  d.addEventListener('pointerdown', (e) => { downOutside = e.target === d && outside(d, e); });
+  d.addEventListener('click', (e) => {
+    if (downOutside && e.target === d && outside(d, e)) d.close('cancel');
+    downOutside = false;
+  });
   d.closed = new Promise((res) => d.addEventListener('close', () => {
     res(d.returnValue);
     setTimeout(() => d.remove(), 0);

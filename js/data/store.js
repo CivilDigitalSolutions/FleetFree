@@ -39,6 +39,7 @@ export class Store extends EventTarget {
     this.saveTimer = null;
     this.saving = null;
     this.saveError = null;
+    this.saveState = 'saved';
     this.data = null;
     this.ackClashes = new Set();
   }
@@ -110,7 +111,21 @@ export class Store extends EventTarget {
     this.version++;
     this.kv.set(this.journalKey, changeFile(this.me, this.myOps, this.lastSeq)).catch(() => {});
     this.scheduleSave();
+    this.setSaveState(this.saveError ? 'failed' : 'pending');
     return op;
+  }
+
+  /**
+   * Where your changes are, for the save indicator:
+   *   'saved'   every change is written to the folder (or this browser)
+   *   'pending' the latest are in this browser, about to be written
+   *   'saving'  being written now
+   *   'failed'  the last write failed; they are safe in this browser, and
+   *             Fleet tries again every 15 seconds
+   */
+  setSaveState(state) {
+    this.saveState = state;
+    this.dispatchEvent(new CustomEvent('save-state', { detail: { state, at: this.savedAt || null, error: this.saveError || null } }));
   }
 
   newId() { return newId(); }
@@ -124,17 +139,23 @@ export class Store extends EventTarget {
     clearTimeout(this.saveTimer);
     if (this.saving) await this.saving;
     const file = changeFile(this.me, this.myOps, this.lastSeq);
+    const upTo = this.lastSeq;
     this.saving = (async () => {
+      if (!this.saveError) this.setSaveState('saving');
       try {
         await this.backend.saveMine(file);
         await this.kv.set(this.journalKey, file).catch(() => {});
+        this.savedSeq = upTo;
+        this.savedAt = new Date();
         if (this.saveError) {
           this.saveError = null;
           this.dispatchEvent(new CustomEvent('saved', { detail: { recovered: true } }));
         }
+        this.setSaveState(this.savedSeq >= this.lastSeq ? 'saved' : 'pending');
       } catch (e) {
         this.saveError = e;
         this.dispatchEvent(new CustomEvent('save-failed', { detail: e }));
+        this.setSaveState('failed');
         // Kept in IndexedDB meanwhile; try again shortly.
         this.scheduleSave(15_000);
         throw e;

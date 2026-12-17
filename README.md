@@ -23,6 +23,38 @@ The chosen place is kept in the publisher's browser, on their computer only. If 
 
 In **This browser only** mode there is no team folder, so the spreadsheet is published only once you choose where to save it.
 
+**Backup publishers.** Add one or more under Team and publishing. If the publisher's Fleet is closed, the first backup's Fleet publishes once a change has waited 10 minutes for the spreadsheet (the second backup's after 20, and so on), so two computers never write it at once. Any publisher or backup can press **Sync and publish now**: it reads everyone's latest changes, merges them, then updates the spreadsheet.
+
+**Publishing is automatic, but needs a publisher's Fleet open.** There is no server, so with every publisher's browser closed nothing publishes. Changes made then appear in the spreadsheet as soon as a publisher or backup opens Fleet. Installing Fleet as an app and keeping it open on a computer that is on all day (a planning office PC, say) as a backup publisher keeps the spreadsheet current.
+
+**Which weeks it shows.** The spreadsheet always shows this week, Monday to Sunday, plus the number of whole weeks before and after that you choose. Team and publishing shows the dates that covers today, and they move on by themselves each Monday.
+
+## Saving
+
+Every change is saved by itself: first in the browser at once, then to the team folder a second or so later. The dot in the header shows where your changes are:
+
+- **Green, Saved:** everything is written to the team folder (or, in browser-only mode, saved in this browser).
+- **Amber, Saving…:** your latest changes are safe in this browser and on their way to the folder.
+- **Red, Not saved:** the folder could not be written to, perhaps because OneDrive is paused. The changes are safe in this browser, and Fleet tries again every 15 seconds. Click the dot to try now.
+
+## Importing spreadsheets
+
+An import goes in three steps. Fleet reads the file and shows every row: what it will add or change, what is already right, and any problems, marked in red against their rows. You then tick that everything you expect from the sheet is there. Finally, Fleet asks once more, and offers to download a backup first. A file with any problem in it imports nothing, so a sheet is never half imported.
+
+## How much it keeps
+
+Fleet keeps everything: every plan cell, item and booking, for as long as you use it. Measured with 300 vehicles and every day planned:
+
+| | 1 year | 3 years |
+| --- | --- | --- |
+| Plan cells | 109,200 | 327,600 |
+| Snapshot file | 6 MB | 18 MB |
+| Opening the fleet | 0.2 s | 0.7 s |
+| Showing 4 or 13 weeks of plan | under 0.1 s | about 0.1 s |
+| Writing the viewers' spreadsheet | 0.1 s | 1 s |
+
+A year or two in one fleet is comfortable. Each change file stays small however long you run, because the snapshot takes in the old changes. For a permanent record, download a backup and an export of the plan at each year end, and keep them in SharePoint.
+
 The published spreadsheet holds the plan, today's postings, off-road bookings and items due. Private plan codes show as `*`, and vehicles marked restricted lose their registration and details.
 
 **Try it alone first** with **Try it in this browser only**. That fleet lives in this browser's storage. You can move it into a team folder later under Team and publishing.

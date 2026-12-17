@@ -34,7 +34,13 @@ async function route() {
     cleanup = null;
   }
   if (!session) return;
-  const view = $('#view');
+  // Each page gets a fresh #view, so listeners a page added to it go with the
+  // page. (Kept, they piled up: visiting the plan three times made one click
+  // on "Apply pattern" open three dialogs.)
+  const old = $('#view');
+  if (!old) return;
+  const view = old.cloneNode(false);
+  old.replaceWith(view);
   let { name, params } = parseRoute();
   if (!views[name]) {
     replaceRoute('#/plan');
@@ -79,6 +85,7 @@ function renderShell() {
         ${nav.map(([k, label]) => html`<a href="#/${k}" data-nav="${k}">${label}<span class="nav-count" hidden></span></a>`)}
       </nav>
       <div class="spacer"></div>
+      <button type="button" class="save-state" data-save="saved" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="save-word">Saved</span></button>
       <span class="sync-state small muted" aria-live="polite"></span>
       <details class="menu">
         <summary class="btn btn-ghost" aria-label="Menu"><span class="avatar">${initials}</span></summary>
@@ -162,6 +169,30 @@ function setBanner(text, kind = '', { owner = 'save', action = null } = {}) {
   }
 }
 
+// ---- The save indicator: green saved, amber on its way, red not saved ----
+const SAVE_WORD = { saved: 'Saved', pending: 'Saving…', saving: 'Saving…', failed: 'Not saved' };
+function showSaveState({ state, at, error }) {
+  const el = $('.save-state');
+  if (!el) return;
+  const folder = session?.backend.kind === 'folder';
+  const time = at ? ` at ${at.toTimeString().slice(0, 5)}` : '';
+  el.dataset.save = state === 'saving' ? 'pending' : state;
+  $('.save-word', el).textContent = SAVE_WORD[state];
+  const why = error ? ` (${error.message})` : '';
+  el.title = (folder ? {
+    saved: `All your changes are saved in the team folder${time}.`,
+    pending: `Your latest changes are safe in this browser and about to be written to the team folder.`,
+    saving: 'Writing your latest changes to the team folder…',
+    failed: `Your latest changes could not be written to the team folder${why}. They are safe in this browser, and Fleet tries again every 15 seconds. Click to try now.`,
+  } : {
+    saved: `All your changes are saved in this browser${time}.`,
+    pending: 'Saving your latest changes in this browser…',
+    saving: 'Saving your latest changes in this browser…',
+    failed: `Your latest changes could not be saved in this browser's storage${why}. Fleet tries again every 15 seconds; click to try now. If it keeps happening, download a backup from the menu.`,
+  })[state];
+  el.setAttribute('aria-label', `${SAVE_WORD[state]}. ${el.title}`);
+}
+
 function setSyncState(text) {
   const el = $('.sync-state');
   if (el) el.textContent = text;
@@ -232,6 +263,12 @@ async function opened(s) {
   updateBadges();
 
   s.addEventListener('clashes', (e) => showClashes(e.detail));
+  s.store.addEventListener('save-state', (e) => showSaveState(e.detail));
+  showSaveState({ state: s.store.saveState, at: s.store.savedAt, error: s.store.saveError });
+  $('.save-state').onclick = () => {
+    if (s.store.saveState === 'failed' || s.store.saveState === 'pending') s.store.save().catch(() => {});
+    else toast($('.save-state').title, 'info', 4000);
+  };
   s.addEventListener('status', (e) => {
     const d = e.detail;
     if ('saveError' in d) {

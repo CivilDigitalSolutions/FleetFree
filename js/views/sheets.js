@@ -1,13 +1,14 @@
 // Spreadsheets: take the plan, the fleet and its items away as a workbook, or
 // start from the sheet the team already keeps.
 //
-// An import is always checked first. The file is sent once to be read and
-// previewed, and nothing changes until the same file is sent again with
-// "Import". A file with any problem in it imports nothing at all.
+// An import goes in three steps: Fleet reads the file and previews every row,
+// marking problems in place; the person ticks that everything they expect is
+// there; then a last confirmation, which offers a backup first. Nothing
+// changes until then, and a file with any problem in it imports nothing.
 
 import { upload, download, qs } from '../api.js';
 import { isPlanner, isAdmin, editsAssets, loadMeta } from '../state.js';
-import { $, html, toast, todayIso, addDays, startOfWeek, fmtDate, plural } from '../util.js';
+import { $, html, toast, formDialog, todayIso, addDays, startOfWeek, fmtDate, plural } from '../util.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -41,7 +42,7 @@ const ACTION = { create: 'Add', update: 'Change', unchanged: 'No change', skip: 
 const opt = (value, label, current) => html`<option value="${value}" ${value === current ? 'selected' : ''}>${label}</option>`;
 
 export async function render(root) {
-  root.innerHTML = html`<section class="sheets"><div class="sheets-body"></div></section>`;
+  root.innerHTML = html`<section class="sheets admin"><div class="sheets-body"></div></section>`;
   renderSheets($('.sheets-body', root));
 }
 
@@ -168,7 +169,10 @@ export function renderSheets(el) {
 
   function showPreview(p, file, opts) {
     const s = p.summary;
+    const n = p.counts || {};
+    const what = p.kind === 'plan' ? 'vehicle row' : p.kind === 'items' ? 'item' : 'vehicle';
     const changes = p.kind === 'plan' ? s.set + s.cleared : s.create + s.update;
+    const ready = (n.create || 0) + (n.update || 0);
     const facts = p.kind === 'plan'
       ? [
         `${fmtDate(s.from)} to ${fmtDate(s.to)} (${plural(s.days, 'day')})`,
@@ -184,46 +188,85 @@ export function renderSheets(el) {
         ...(s.newTeams?.length ? [`New teams: ${s.newTeams.join(', ')}`] : []),
       ];
     const more = p.errorCount - p.errors.length;
-    out.innerHTML = html`<div class="card">
+    const listed = p.rows.length < (p.rowsRead || 0);
+    const tile = (label, value, kind) => html`<div class="tile ${kind}"><b>${value}</b><span>${label}</span></div>`;
+    const ROWCLASS = { problem: 'row-problem', create: 'row-change', update: 'row-change', skip: 'row-skip', unchanged: 'muted' };
+    const ACT = { ...ACTION, problem: 'Problem' };
+    const canImport = !p.errorCount && changes > 0;
+
+    out.innerHTML = html`<div class="card import-preview">
+      <ol class="import-steps">
+        <li class="done">Check the file</li>
+        <li class="${canImport ? 'now' : ''}">Make sure it is all there</li>
+        <li>Import</li>
+      </ol>
       <h3>${p.filename || file.name}${p.sheet && p.sheet !== 'CSV' ? html` <span class="muted small">sheet “${p.sheet}”</span>` : ''}</h3>
+      <div class="tiles">
+        ${tile('rows read', p.rowsRead ?? p.rows.length, '')}
+        ${tile(p.kind === 'plan' ? 'rows with changes' : 'ready to import', ready, ready ? 'good' : '')}
+        ${tile('no change', n.unchanged || 0, '')}
+        ${tile('skipped', n.skip || 0, n.skip ? 'amber' : '')}
+        ${tile(p.errorCount === 1 ? 'problem' : 'problems', p.errorCount, p.errorCount ? 'red' : 'good')}
+      </div>
       <ul class="stats">${facts.map((f) => html`<li>${f}</li>`)}</ul>
-      ${p.errorCount ? html`<div class="warn-box error-box"><strong>${plural(p.errorCount, 'problem')} to fix before anything can be imported:</strong>
+      ${p.errorCount ? html`<div class="warn-box error-box"><strong>${plural(p.errorCount, 'problem')} to fix. Nothing is imported until every row is right</strong>, so a half-imported sheet can never leave the fleet in a muddle. The rows with problems are marked in red below.
         <ul>${p.errors.map((m) => html`<li>${m}</li>`)}${more > 0 ? html`<li>…and ${more} more</li>` : ''}</ul></div>` : ''}
       ${p.warnings.length ? html`<div class="warn-box"><strong>Worth knowing:</strong><ul>${p.warnings.map((m) => html`<li>${m}</li>`)}</ul></div>` : ''}
-      ${p.rows.length ? html`<details ${p.rows.length <= 12 ? 'open' : ''}><summary>Row by row</summary>
-        <div class="table-wrap"><table class="day-table"><thead><tr><th>Row</th><th></th><th>What</th><th>Detail</th></tr></thead>
-        <tbody>${p.rows.map((r) => html`<tr class="${r.action === 'unchanged' || r.action === 'skip' ? 'muted' : ''}"><td>${r.row}</td><td>${ACTION[r.action] || r.action}</td><td>${r.label}</td><td>${r.detail}</td></tr>`)}</tbody></table></div>
-      </details>` : ''}
+      ${p.rows.length ? html`<div class="row-filter" role="group" aria-label="Show rows">
+          <button type="button" class="btn btn-sm active" data-rows="all">All</button>
+          ${p.errorCount ? html`<button type="button" class="btn btn-sm" data-rows="problem">Problems (${n.problem || 0})</button>` : ''}
+          <button type="button" class="btn btn-sm" data-rows="change">Changes (${ready})</button>
+          <button type="button" class="btn btn-sm" data-rows="unchanged">No change (${n.unchanged || 0})</button>
+          ${n.skip ? html`<button type="button" class="btn btn-sm" data-rows="skip">Skipped (${n.skip})</button>` : ''}
+        </div>
+        <div class="table-wrap preview-rows"><table class="day-table"><thead><tr><th>Row</th><th></th><th>What</th><th>Detail</th></tr></thead>
+        <tbody>${p.rows.map((r) => html`<tr class="${ROWCLASS[r.action] || ''}" data-kind="${r.action === 'create' || r.action === 'update' ? 'change' : r.action}"><td>${r.row}</td><td>${ACT[r.action] || r.action}</td><td>${r.label}</td><td>${r.detail}</td></tr>`)}</tbody></table></div>
+        ${listed ? html`<p class="small muted">The first ${p.rows.length} rows are listed; the counts above cover all ${p.rowsRead}.</p>` : ''}` : ''}
+      ${canImport ? html`<label class="check confirm-all"><input type="checkbox" data-all-there />
+        I have checked the preview: all ${plural(p.rowsRead ?? ready, 'row')} I expect from this sheet ${(p.rowsRead ?? ready) === 1 ? 'is' : 'are'} here, and the changes are right.</label>
+        <p class="small muted">If the sheet has more rows than Fleet read, something was not recognised, such as a heading row in the middle or a blank fleet number. Check it before importing.</p>` : ''}
       <div class="row-btns">
         ${p.errorCount
     ? html`<span class="muted small">Correct the sheet and check it again.</span>`
     : changes
-      ? html`<button class="btn btn-primary" data-apply>Import ${plural(changes, p.kind === 'plan' ? 'change' : 'row')}</button>`
+      ? html`<button class="btn btn-primary" data-apply disabled>Import ${plural(changes, p.kind === 'plan' ? 'change' : 'row')}…</button>`
       : html`<span class="muted small">Nothing to import: Fleet already matches the sheet.</span>`}
         <button class="btn" data-cancel>${p.errorCount || !changes ? 'Close' : 'Cancel'}</button>
       </div>
     </div>`;
     $('[data-cancel]', out).onclick = () => { out.innerHTML = ''; };
+    out.querySelectorAll('[data-rows]').forEach((b) => {
+      b.onclick = () => {
+        out.querySelectorAll('[data-rows]').forEach((x) => x.classList.toggle('active', x === b));
+        out.querySelectorAll('.preview-rows tbody tr').forEach((tr) => { tr.hidden = b.dataset.rows !== 'all' && tr.dataset.kind !== b.dataset.rows; });
+      };
+    });
     const apply = $('[data-apply]', out);
     if (!apply) return;
-    apply.onclick = async () => {
-      apply.disabled = true;
-      try {
+    const allThere = $('[data-all-there]', out);
+    allThere.onchange = () => {
+      apply.disabled = !allThere.checked;
+      out.querySelectorAll('.import-steps li')[2].classList.toggle('now', allThere.checked);
+    };
+    apply.onclick = () => {
+      const did = p.kind === 'plan'
+        ? [`${plural(s.set, 'cell')} set`, ...(s.cleared ? [`${plural(s.cleared, 'cell')} cleared`] : [])]
+        : [`${plural(s.create, what === 'vehicle row' ? 'vehicle' : what)} added`, `${plural(s.update, what === 'vehicle row' ? 'vehicle' : what)} changed`];
+      formDialog('Import into the fleet?', html`
+        <p>Fleet will make these changes from <strong>${file.name}</strong>:</p>
+        <ul>${did.map((d) => html`<li>${d}</li>`)}</ul>
+        <p class="small muted">They are saved to the team folder like any other change, so everyone in the team sees them, and the viewers' spreadsheet follows. An import cannot be undone in one step.</p>
+        <label class="check"><input type="checkbox" name="backup" checked /> Download a backup of the fleet first, in case it needs putting back</label>`,
+      async (f) => {
+        if (f.backup) await download('/backup');
         // The same file again, without dryRun: checked again, then written.
         await upload(`/import${qs(opts)}`, file);
         toast(`Imported ${file.name}`, 'success');
         im.reset();
         syncImport();
-        const what = p.kind === 'items' ? 'item' : 'vehicle';
-        const did = p.kind === 'plan'
-          ? [`${plural(s.set, 'cell')} set`, ...(s.cleared ? [`${plural(s.cleared, 'cell')} cleared`] : [])]
-          : [`${plural(s.create, what)} added`, `${plural(s.update, what)} changed`];
-        out.innerHTML = html`<div class="card"><p>Imported ${file.name}: ${did.join(', ')}.</p></div>`;
+        out.innerHTML = html`<div class="card"><p class="ok-text">Imported ${file.name}: ${did.join(', ')}.</p></div>`;
         await loadMeta().catch(() => {});
-      } catch (err) {
-        apply.disabled = false;
-        toast(err.message, 'error');
-      }
+      }, { okLabel: 'Import now' });
     };
   }
 }

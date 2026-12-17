@@ -20,7 +20,7 @@ import {
 } from './data/backends.js';
 import { memberId, COLLECTIONS } from './data/ops.js';
 import { idbGet, idbSet, idbDel } from './data/idb.js';
-import { settings } from './data/queries.js';
+import { settings, backupPublishers } from './data/queries.js';
 import { publishedSheets } from './sheets/routes.js';
 import { writeXlsx } from './sheets/xlsx.js';
 import { today } from './core/dates.js';
@@ -29,6 +29,15 @@ import { setService, emitApiEvent } from './api.js';
 const POLL_MS = 5000;
 const PUBLISH_QUIET_MS = 15_000;
 const PUBLISH_MIN_GAP_MS = 60_000;
+// A backup publisher steps in when the spreadsheet is this far behind the
+// latest change: the publisher's own Fleet would have published long before,
+// so it is most likely closed. The second backup waits twice as long, and so
+// on, so two backups never write at once.
+const STANDBY_MS = 10 * 60_000;
+const STANDBY_CHECK_MS = 60_000;
+// "Sync and publish now" holds off if another computer wrote the spreadsheet
+// this recently, so OneDrive is not left with two versions of it.
+const RECENT_MS = 45_000;
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const RW = { mode: 'readwrite' };
 
@@ -104,9 +113,37 @@ export class Session extends EventTarget {
 
   get settings() { return settings(this.store.state); }
   get isPublisher() { return this.settings.publisher === this.store.me.id; }
+  /** 0 for the first backup publisher, 1 for the second…; -1 if not a backup. */
+  get backupRank() { return backupPublishers(this.settings).indexOf(this.store.me.id); }
+  get isBackupPublisher() { return this.backupRank >= 0; }
   get targetKey() { return `publishTarget:${this.backend.key}:${this.store.me.id}`; }
   /** Whether this computer writes the spreadsheet: it is the publisher's, and there is somewhere to write it. */
-  get canPublish() { return this.isPublisher && (this.backend.kind === 'folder' || !!this.target); }
+  get canPublish() { return (this.isPublisher || this.isBackupPublisher) && (this.backend.kind === 'folder' || !!this.target); }
+
+  /** When the spreadsheet this computer publishes to was last written (by anyone), or null. */
+  async publishedModified() {
+    await this.targetReady;
+    if (this.target) {
+      try { return (await this.target.handle.getFile()).lastModified; } catch { return null; }
+    }
+    return this.backend.fileModified?.(this.settings.publishFile) ?? null;
+  }
+
+  /**
+   * Read everyone's latest changes and merge them, then publish. Any clash
+   * found in the merge is reported as usual. For any publisher, backup or not.
+   */
+  async syncAndPublish() {
+    if (!this.canPublish) throw new Error(this.isPublisher || this.isBackupPublisher ? 'Choose where to save the spreadsheet first' : 'Only a publisher can publish the spreadsheet');
+    await this.store.refresh();
+    await this.store.flush();
+    const at = await this.publishedModified();
+    const ago = at ? Date.now() - at : Infinity;
+    if (ago < RECENT_MS && Date.now() - this.lastPublished > RECENT_MS) {
+      throw new Error(`The spreadsheet was updated ${Math.max(1, Math.round(ago / 1000))} seconds ago from another computer. Wait a minute and try again, so OneDrive is not left with two versions.`);
+    }
+    await this.publish();
+  }
   /** Where the spreadsheet is saved from this computer. */
   get saveLocation() {
     if (this.target) return { kind: 'chosen', name: this.target.name, chosenAt: this.target.chosenAt };
@@ -156,7 +193,8 @@ export class Session extends EventTarget {
   changed(ev, source) {
     window.dispatchEvent(new CustomEvent('fleet:changed', { detail: { ...ev, source } }));
     if (ev.type === 'setup') emitApiEvent({ type: 'setup' });
-    if (this.canPublish) this.schedulePublish();
+    // Only the publisher publishes on every change; backups wait to be needed.
+    if (this.isPublisher && this.canPublish) this.schedulePublish();
   }
 
   start() {
@@ -194,8 +232,28 @@ export class Session extends EventTarget {
   }
 
   async publisherChores() {
-    if (!this.isPublisher) return;
-    if (this.store.snapshotDue()) await this.store.writeSnapshot();
+    // Snapshots stay the publisher's alone: one writer keeps their numbering simple.
+    if (this.isPublisher && this.store.snapshotDue()) await this.store.writeSnapshot();
+    if (this.isBackupPublisher && !this.isPublisher && this.canPublish) await this.standbyCheck();
+  }
+
+  /** A backup publisher's check: publish if the publisher's Fleet seems to be closed. */
+  async standbyCheck(now = Date.now()) {
+    if (now - (this.lastStandbyCheck || 0) < STANDBY_CHECK_MS) return;
+    this.lastStandbyCheck = now;
+    if (!this.settings.publisher && this.backupRank > 0) return; // no publisher: the first backup covers
+    const published = (await this.publishedModified()) || 0;
+    // The oldest change the spreadsheet does not have yet. The publisher's
+    // Fleet publishes within a minute or so of changes, so one that has waited
+    // this long means it is not running.
+    let firstMissing = Infinity;
+    for (const op of this.store.ops) {
+      const t = Date.parse(op.at) || 0;
+      if (t > published && t < firstMissing) firstMissing = t;
+    }
+    if (now - firstMissing > STANDBY_MS * (this.backupRank + 1)) {
+      await this.publish().catch(() => {});
+    }
   }
 
   schedulePublish() {
@@ -213,7 +271,7 @@ export class Session extends EventTarget {
   /** Write the read-only workbook into the team folder (the publisher only). */
   async publish() {
     await this.targetReady;
-    if (!this.isPublisher) throw new Error('Only the publisher writes the shared spreadsheet');
+    if (!this.isPublisher && !this.isBackupPublisher) throw new Error('Only a publisher writes the shared spreadsheet');
     if (!this.canPublish) throw new Error('Choose where to save the spreadsheet first');
     clearTimeout(this.publishTimer);
     const target = this.target;

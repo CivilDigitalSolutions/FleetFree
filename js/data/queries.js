@@ -30,12 +30,19 @@ export function splitCellKey(key) {
 export const DEFAULT_SETTINGS = {
   name: 'Fleet',
   publisher: null,
+  // Backup publishers, as member ids joined with commas (each change sets
+  // whole fields, so a list is kept as one). A backup publishes only when the
+  // publisher's Fleet has not, or when they press "Sync and publish now".
+  backupPublishers: '',
   publishFile: 'Fleet-plan.xlsx',
   publishWeeksBack: 1,
   publishWeeksAhead: 8,
 };
 
 export const settings = (state) => ({ ...DEFAULT_SETTINGS, ...(state.settings.get('main') || {}) });
+
+/** The backup publishers' member ids, in order, without the publisher. */
+export const backupPublishers = (s) => String(s.backupPublishers || '').split(',').filter((x) => x && x !== s.publisher);
 
 // ── Reference data ─────────────────────────────────────────────────────────
 

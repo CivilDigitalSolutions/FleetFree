@@ -2468,3 +2468,253 @@ body:has(.banner:not([hidden])) .plan {
 .banner-btn {
   margin-left: 8px;
 }
+
+/* ---------- Item columns on the plan ---------- */
+.grid td.acc {
+  min-width: 30px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.grid td.acc small {
+  font-size: 9px;
+  font-weight: 600;
+  margin-left: 1px;
+  color: var(--muted);
+}
+.grid td.acc.due {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+}
+.grid td.acc.expired {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+}
+.grid td.acc.nodate {
+  color: var(--muted);
+}
+.grid td.acc.none {
+  cursor: default;
+}
+.grid th.acc-h span {
+  display: inline-block;
+  max-width: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-filter .dropdown-pop {
+  min-width: 240px;
+}
+.item-filter-sel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 6px 8px;
+}
+.item-filter summary.on {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.grid .ic {
+  position: sticky;
+  z-index: 2;
+  width: 38px;
+  min-width: 38px;
+  max-width: 38px;
+  padding: 0;
+  text-align: center;
+  box-sizing: border-box;
+}
+.grid thead th.ic {
+  z-index: 4;
+}
+.grid tr.team-row .ic {
+  background: var(--primary-soft);
+}
+
+/* ---------- Import preview ---------- */
+.import-steps {
+  display: flex;
+  gap: 6px;
+  list-style: none;
+  counter-reset: step;
+  margin: 0 0 10px;
+  padding: 0;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.import-steps li {
+  counter-increment: step;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.import-steps li::before {
+  content: counter(step) '. ';
+}
+.import-steps li.done {
+  color: var(--success);
+  border-color: var(--success);
+}
+.import-steps li.now {
+  color: var(--primary);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.tile {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.tile b {
+  font-size: 20px;
+}
+.tile span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tile.good b {
+  color: var(--success);
+}
+.tile.amber b {
+  color: var(--warn);
+}
+.tile.red {
+  border-color: var(--danger);
+}
+.tile.red b {
+  color: var(--danger);
+}
+.row-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.row-filter .btn.active {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.preview-rows {
+  max-height: 360px;
+  overflow: auto;
+}
+.preview-rows tr.row-problem td {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+}
+.preview-rows tr.row-problem td:nth-child(2) {
+  color: var(--danger);
+  font-weight: 600;
+}
+.preview-rows tr.row-change td:nth-child(2) {
+  color: var(--success);
+  font-weight: 600;
+}
+.preview-rows tr.row-skip td:nth-child(2) {
+  color: var(--warn);
+}
+.confirm-all {
+  margin: 12px 0 4px;
+  font-weight: 600;
+}
+
+/* ---------- Publishing settings ---------- */
+.team-page fieldset {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0;
+}
+.team-page fieldset legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.team-page fieldset.backups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.team-page fieldset.backups p {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+}
+.team-page fieldset.weeks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+.team-page fieldset.weeks p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* ---------- Save indicator (red / amber / green) ---------- */
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.save-state .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+}
+.save-state[data-save='saved'] .dot {
+  background: #2fb36d;
+}
+.save-state[data-save='pending'] .dot {
+  background: #f2a900;
+  animation: save-pulse 1s ease-in-out infinite;
+}
+.save-state[data-save='failed'] {
+  background: #b42318;
+  border-color: #f97066;
+}
+.save-state[data-save='failed'] .dot {
+  background: #fff;
+  box-shadow: 0 0 0 2px #f97066;
+}
+@keyframes save-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-state[data-save='pending'] .dot {
+    animation: none;
+  }
+}
+@media (max-width: 720px) {
+  .save-state {
+    padding: 6px;
+  }
+  .save-state .save-word {
+    display: none;
+  }
+  .save-state[data-save='failed'] .save-word {
+    display: inline;
+  }
+}

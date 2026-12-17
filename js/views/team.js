@@ -3,7 +3,7 @@
 
 import { get, put, saveFile } from '../api.js';
 import { loadMeta } from '../state.js';
-import { $, html, toast, formDialog, fmtDate } from '../util.js';
+import { $, html, toast, formDialog, fmtDate, todayIso, addDays, startOfWeek } from '../util.js';
 import { supportsFolders, supportsSaveLocation, pickFolder, inspectFolder, createFolderSession } from '../session.js';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -17,7 +17,12 @@ export async function render(root, params, session) {
     const published = await session.lastPublishedInfo();
     await session.targetReady;
     const loc = session.saveLocation;
-    const mine = t.isPublisher;
+    const mine = t.isPublisher || t.isBackupPublisher;
+    const fileAt = await session.publishedModified();
+    const backups = new Set(t.backupPublishers.map((b) => b.id));
+    // What "weeks before / after" come to today, so the setting explains itself.
+    const monday = startOfWeek(todayIso());
+    const span = (back, ahead) => `${fmtDate(addDays(monday, -7 * back), 'dm')} to ${fmtDate(addDays(monday, 7 * (ahead + 1) - 1), 'dmy')}`;
     const whereText = loc.kind === 'chosen'
       ? html`<strong>${loc.name}</strong>, in the place you chose on this computer`
       : loc.kind === 'folder' ? html`<strong>${loc.name}</strong>, in the team folder` : 'Nowhere yet: choose where to save it';
@@ -47,14 +52,15 @@ export async function render(root, params, session) {
         <form class="card" data-form="publish">
           <h3>Read-only spreadsheet for viewers</h3>
           <p class="muted small">The publisher's Fleet saves this spreadsheet a short while after changes stop: in the team folder, or wherever the publisher chooses. Share just that file with the people who need to see the plan, as view only. It holds the plan, today's postings, off-road bookings and items due, with private codes and restricted vehicles' details hidden.</p>
+          ${fileAt ? html`<p class="small">The spreadsheet ${session.saveLocation.kind === 'chosen' ? 'you publish to' : 'in the team folder'} was last updated <strong>${when(new Date(fileAt).toISOString())}</strong>.</p>` : ''}
           ${mine ? html`<div class="save-where">
-            <div><span class="small muted">Saved as</span><br>${whereText}</div>
+            <div><span class="small muted">From this computer it is saved as</span><br>${whereText}</div>
             <div class="row-btns">
               ${supportsSaveLocation() ? html`<button class="btn" type="button" data-act="choose-location">${loc.kind === 'chosen' ? 'Change where it is saved…' : 'Choose where to save it…'}</button>` : ''}
               ${loc.kind === 'chosen' ? html`<button class="btn btn-ghost" type="button" data-act="forget-location">${folder ? 'Save it in the team folder instead' : 'Stop saving it'}</button>` : ''}
             </div>
             <p class="small muted">${supportsSaveLocation()
-              ? html`You could choose a SharePoint library or Teams channel folder that viewers can open but not change. The place you choose is kept in this browser on this computer only. If someone else becomes publisher, their Fleet saves ${folder ? 'in the team folder' : 'nowhere'} until they choose a place.`
+              ? html`You could choose a SharePoint library or Teams channel folder that viewers can open but not change. The place you choose is kept in this browser on this computer only, so each publisher and backup chooses it on their own computer. Until they do, their Fleet saves ${folder ? 'in the team folder' : 'nowhere'}.`
               : 'Choosing where to save it needs Microsoft Edge or Google Chrome.'}</p>
           </div>` : ''}
           <div class="form-grid">
@@ -63,16 +69,23 @@ export async function render(root, params, session) {
               ${t.members.map((m) => html`<option value="${m.id}" ${m.id === s.publisher ? 'selected' : ''}>${m.name}${m.you ? ' (you)' : ''}</option>`)}
             </select></label>
             <label>File name in the team folder<input name="publishFile" required maxlength="80" value="${s.publishFile}" /></label>
-            <label>Weeks before this week<input type="number" name="publishWeeksBack" min="0" max="8" value="${s.publishWeeksBack}" /></label>
-            <label>Weeks after this week<input type="number" name="publishWeeksAhead" min="0" max="52" value="${s.publishWeeksAhead}" /></label>
-            <p class="span2 small muted">Choose someone whose computer is on most days. Only the publisher writes the file, so OneDrive never has two versions to choose between. The publisher's Fleet also keeps a snapshot that stops change files growing.</p>
+            ${folder ? html`<fieldset class="span2 backups"><legend>Backup publishers</legend>
+              ${t.members.map((m) => html`<label class="check"><input type="checkbox" name="backup" value="${m.id}" ${backups.has(m.id) ? 'checked' : ''} ${m.id === s.publisher ? 'disabled' : ''} /> ${m.name}${m.you ? ' (you)' : ''}</label>`)}
+              <p class="small muted">If the publisher's Fleet is closed, a backup's Fleet publishes instead once a change has gone 10 minutes without reaching the spreadsheet (20 minutes for the second backup, and so on), so two computers never write it at once. Every publisher and backup can also press <strong>Sync and publish now</strong>.</p>
+            </fieldset>` : ''}
+            <fieldset class="span2 weeks"><legend>Which weeks the spreadsheet shows</legend>
+              <label>Past weeks to include<input type="number" name="publishWeeksBack" min="0" max="8" value="${s.publishWeeksBack}" data-weeks /></label>
+              <label>Future weeks to include<input type="number" name="publishWeeksAhead" min="0" max="52" value="${s.publishWeeksAhead}" data-weeks /></label>
+              <p class="small muted span2">The spreadsheet always shows this week (Monday to Sunday), plus that many whole weeks before it and after it. Viewers see the plan from <strong data-span>${span(s.publishWeeksBack, s.publishWeeksAhead)}</strong>. The dates move on by themselves each Monday.</p>
+            </fieldset>
+            <p class="span2 small muted">Choose a publisher whose computer is on most days. Only one computer writes the file at a time, so OneDrive never has two versions to choose between. The publisher's Fleet also keeps a snapshot that stops change files growing.</p>
             <div class="span2 row-btns">
               <button class="btn btn-primary" type="submit">Save</button>
-              ${session.canPublish ? html`<button class="btn" type="button" data-act="publish">Publish now</button>` : ''}
+              ${session.canPublish ? html`<button class="btn" type="button" data-act="publish" title="Read everyone's latest changes, merge them, then update the spreadsheet">Sync and publish now</button>` : ''}
               <button class="btn" type="button" data-act="download">Download a copy</button>
             </div>
-            ${mine ? html`<p class="span2 small">Last published from this computer: <strong>${when(published?.at)}</strong>${published?.name ? html` (${published.name})` : ''}.${session.publishError ? html` <span class="warn">Not published: ${session.publishError.message}</span>` : ''}</p>`
-              : folder ? html`<p class="span2 small">Published by ${t.publisherName || 'nobody yet'}.</p>` : ''}
+            ${mine ? html`<p class="span2 small">You are ${t.isPublisher ? 'the publisher' : `backup publisher ${session.backupRank + 1}`}. Last published from this computer: <strong>${when(published?.at)}</strong>${published?.name ? html` (${published.name})` : ''}.${session.publishError ? html` <span class="warn">Not published: ${session.publishError.message}</span>` : ''}</p>`
+              : folder ? html`<p class="span2 small">Published by ${t.publisherName || 'nobody yet'}${t.backupPublishers.length ? `, with ${t.backupPublishers.map((b) => b.name).join(' and ')} as backup` : ''}.</p>` : ''}
           </div>
         </form>
 
@@ -91,6 +104,10 @@ export async function render(root, params, session) {
     e.preventDefault();
     const form = e.target.closest('form');
     const f = Object.fromEntries(new FormData(form));
+    if (form.dataset.form === 'publish' && session.backend.kind === 'folder') {
+      f.backupPublishers = new FormData(form).getAll('backup');
+      delete f.backup;
+    }
     try {
       await put('/settings', f);
       await loadMeta();
@@ -101,6 +118,15 @@ export async function render(root, params, session) {
     }
   };
 
+  root.oninput = (e) => {
+    if (!e.target.matches('[data-weeks]')) return;
+    const form = e.target.form;
+    const back = Number(form.publishWeeksBack.value) || 0;
+    const ahead = Number(form.publishWeeksAhead.value) || 0;
+    const monday = startOfWeek(todayIso());
+    $('[data-span]', form).textContent = `${fmtDate(addDays(monday, -7 * back), 'dm')} to ${fmtDate(addDays(monday, 7 * (ahead + 1) - 1), 'dmy')}`;
+  };
+
   root.onclick = async (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
@@ -108,8 +134,8 @@ export async function render(root, params, session) {
     b.disabled = true;
     try {
       if (act === 'publish') {
-        await session.publish();
-        toast(`Published ${session.saveLocation.name}`, 'success');
+        await session.syncAndPublish();
+        toast(`Read everyone's latest changes and published ${session.saveLocation.name}`, 'success', 5000);
       } else if (act === 'choose-location') {
         const chosen = await session.chooseSaveLocation();
         if (chosen) toast(`Saved ${chosen.name}. Fleet will keep it up to date.`, 'success', 5000);

@@ -168,6 +168,14 @@ export function folderBackend(dir, team, me) {
       seen.set(name, { lastModified, parsed: snap, kind: 'snapshot' });
     },
     writeFile: (name, bytes) => write(name, bytes),
+    /** When a file in the folder was last written, or null if it is not there. */
+    async fileModified(name) {
+      try {
+        return (await (await dir.getFileHandle(name)).getFile()).lastModified;
+      } catch {
+        return null;
+      }
+    },
     async permission(ask = false) {
       const opts = { mode: 'readwrite' };
       if ((await dir.queryPermission(opts)) === 'granted') return true;
@@ -206,6 +214,7 @@ export function browserBackend(me) {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     },
+    fileModified: async () => null,
     permission: async () => true,
   };
 }
