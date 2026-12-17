@@ -53,7 +53,18 @@ Fleet keeps everything: every plan cell, item and booking, for as long as you us
 | Showing 4 or 13 weeks of plan | under 0.1 s | about 0.1 s |
 | Writing the viewers' spreadsheet | 0.1 s | 1 s |
 
-A year or two in one fleet is comfortable. Each change file stays small however long you run, because the snapshot takes in the old changes. For a permanent record, download a backup and an export of the plan at each year end, and keep them in SharePoint.
+A year or two in one fleet is comfortable. Each change file stays small however long you run, because the snapshot takes in the old changes.
+
+## The year-end archive
+
+Once a year is over, archive it: Team and publishing → **Archive old plan days…**. Everything in the plan and postings before the date you choose moves into two files in the team folder's `Archive` folder:
+
+- `archive-<from>-to-<to>.json`, which Fleet reads, so archived days still show on the plan, greyed out and read-only;
+- `archive-<from>-to-<to>.xlsx`, the same days as a spreadsheet for people, with the plan, postings and a key.
+
+Those days then leave the live fleet on every computer, so it stays as quick as it was in its first year: archiving 2025 from a fleet holding 2025 and 2026 took half a second and halved the snapshot, from 12 MB to 6 MB. Vehicles, items, off-road bookings and set-up stay in the live fleet. The last 90 days always stay live, archived days can no longer be changed, and Fleet offers to download a backup first. A change someone made offline to a day that has since been archived is dropped when it arrives.
+
+In **This browser only** mode the archive is kept in the browser and both files are downloaded for you to keep.
 
 The published spreadsheet holds the plan, today's postings, off-road bookings and items due. Private plan codes show as `*`, and vehicles marked restricted lose their registration and details.
 

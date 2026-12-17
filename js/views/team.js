@@ -1,7 +1,7 @@
 // Team and publishing: who is in the team, where the fleet is kept, and the
 // read-only spreadsheet for everyone who only needs to look.
 
-import { get, put, saveFile } from '../api.js';
+import { get, put, post, saveFile, download } from '../api.js';
 import { loadMeta } from '../state.js';
 import { $, html, toast, formDialog, fmtDate, todayIso, addDays, startOfWeek } from '../util.js';
 import { supportsFolders, supportsSaveLocation, pickFolder, inspectFolder, createFolderSession } from '../session.js';
@@ -11,7 +11,7 @@ const when = (iso) => (iso ? `${fmtDate(iso.slice(0, 10), 'dm')} ${new Date(iso)
 
 export async function render(root, params, session) {
   const draw = async () => {
-    const t = await get('/team');
+    const [t, ar] = await Promise.all([get('/team'), get('/archive')]);
     const s = t.settings;
     const folder = t.kind === 'folder';
     const published = await session.lastPublishedInfo();
@@ -89,6 +89,18 @@ export async function render(root, params, session) {
           </div>
         </form>
 
+        <div class="card archive-card">
+          <h3>Archive</h3>
+          <p class="small">Fleet keeps every plan day for as long as you use it, but each one makes opening the fleet a little slower for everyone. Once a year is over, archive it: its plan and postings move into two files, one Fleet reads and a spreadsheet for people, ${folder ? html`in the team folder's <strong>Archive</strong> folder` : 'kept in this browser, with both downloaded for you to keep'}. Archived days still show on the plan, greyed out and read-only. Vehicles, items, off-road bookings and set-up are not archived.</p>
+          <p class="small">The live fleet holds <span class="arch-count">${ar.live.plan.toLocaleString()}</span> plan days and <span class="arch-count">${ar.live.postings.toLocaleString()}</span> postings${ar.earliest ? html`, from ${fmtDate(ar.earliest, 'dmy')}` : ''}.${ar.archivedBefore ? html` Everything before <strong>${fmtDate(ar.archivedBefore, 'dmy')}</strong> is archived.` : ''}</p>
+          ${ar.archives.length ? html`<ul class="arch-list small">${ar.archives.map((a) => html`<li>${fmtDate(a.from, 'dmy')} to ${fmtDate(addDays(a.before, -1), 'dmy')}: ${a.counts.plan.toLocaleString()} plan days, ${a.counts.postings.toLocaleString()} postings. Archived ${when(a.madeAt)}${a.madeBy ? ` by ${a.madeBy}` : ''}.</li>`)}</ul>` : ''}
+          <div class="row-btns">
+            ${ar.earliest && ar.earliest < ar.latestAllowed
+              ? html`<button class="btn" data-act="archive">Archive old plan days…</button>`
+              : html`<button class="btn" disabled>Archive old plan days…</button> <span class="small muted">Nothing is old enough yet: the last ${ar.keepDays} days always stay live.</span>`}
+          </div>
+        </div>
+
         <div class="card">
           <h3>Housekeeping</h3>
           <p class="small">${t.snapshot ? html`Last snapshot ${when(t.snapshot.madeAt)} by ${t.snapshot.madeBy}.` : 'No snapshot yet.'} ${t.pendingChanges} change${t.pendingChanges === 1 ? '' : 's'} since.</p>
@@ -127,6 +139,37 @@ export async function render(root, params, session) {
     $('[data-span]', form).textContent = `${fmtDate(addDays(monday, -7 * back), 'dm')} to ${fmtDate(addDays(monday, 7 * (ahead + 1) - 1), 'dmy')}`;
   };
 
+  // Choose the date, see what moves, tick that a backup exists or take one, confirm.
+  async function archiveDialog() {
+    const ar = await get('/archive');
+    const count = async (before) => get(`/archive/count?before=${before}`);
+    const first = await count(ar.suggested);
+    let result = null;
+    await new Promise((resolve) => {
+      const d = formDialog('Archive old plan days', html`
+        <p>Archive everything in the plan before a date. Those days leave the live fleet${session.backend.kind === 'folder' ? " on every computer and go into the team folder's Archive folder" : ' and go into an archive in this browser, which is also downloaded'}. They stay on the plan, read-only. <strong>Archived days can no longer be changed.</strong></p>
+        <div class="form-grid">
+          <label>Archive everything before<input type="date" name="before" required value="${ar.suggested}" max="${ar.latestAllowed}" /></label>
+          <p class="span2 small" data-count>${first.problem || `${first.alloc.toLocaleString()} plan days and ${first.post.toLocaleString()} postings will be archived.`}</p>
+          <label class="check span2"><input type="checkbox" name="backup" checked /> Download a backup of the whole fleet first</label>
+          <label class="check span2"><input type="checkbox" name="sure" required /> I understand archived days cannot be changed afterwards</label>
+        </div>`, async (f) => {
+        const c = await count(f.before);
+        if (c.problem) throw new Error(c.problem);
+        if (f.backup) await download('/backup');
+        result = await post('/archive', { before: f.before });
+      }, { okLabel: 'Archive', danger: true });
+      d.querySelector('[name=before]').addEventListener('change', async (e) => {
+        const c = await count(e.target.value).catch((ex) => ({ problem: ex.message }));
+        d.querySelector('[data-count]').textContent = c.problem || `${c.alloc.toLocaleString()} plan days and ${c.post.toLocaleString()} postings will be archived.`;
+      });
+      d.addEventListener('close', resolve, { once: true });
+    });
+    if (!result) return;
+    toast(`Archived ${result.counts.plan.toLocaleString()} plan days and ${result.counts.postings.toLocaleString()} postings into ${result.base}${result.workbook ? ' (.json and .xlsx)' : '.json'}`, 'success', 8000);
+    await draw();
+  }
+
   root.onclick = async (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
@@ -144,6 +187,8 @@ export async function render(root, params, session) {
         toast(session.backend.kind === 'folder' ? 'The spreadsheet will be saved in the team folder' : 'Fleet will stop saving the spreadsheet', 'success');
       } else if (act === 'download') {
         saveFile(session.settings.publishFile, await session.workbook(), XLSX);
+      } else if (act === 'archive') {
+        await archiveDialog();
       } else if (act === 'snapshot') {
         await session.store.writeSnapshot();
         toast('Snapshot made', 'success');

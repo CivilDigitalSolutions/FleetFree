@@ -184,6 +184,7 @@ export class Store extends EventTarget {
   /** Whether the publisher should write a new snapshot now. */
   snapshotDue(now = Date.now()) {
     const changes = this.ops.reduce((n, op) => n + op.changes.length, 0);
+    if (this.ops.some((op) => op.what === 'archive.make')) return true; // so the snapshot sheds the archived days soon
     if (changes >= SNAPSHOT_EVERY_OPS * 10 || this.ops.length >= SNAPSHOT_EVERY_OPS) return true;
     if (!this.ops.length) return false;
     const madeAt = this.snapshot ? Date.parse(this.snapshot.madeAt) : 0;

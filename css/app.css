@@ -2718,3 +2718,10 @@ body:has(.banner:not([hidden])) .plan {
     display: inline;
   }
 }
+
+/* ---- Archived days: shown from the archive, read-only ---- */
+.grid th.d.arch { background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(128,128,128,.35) 4px 6px); opacity: .75; }
+.grid td.c.arch:not([style]) { background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(128,128,128,.12) 6px 8px); }
+.grid td.c.arch { opacity: .6; cursor: not-allowed; }
+.archive-card .arch-list { margin: 8px 0 0; padding-left: 18px; }
+.archive-card .arch-count { font-weight: 600; }

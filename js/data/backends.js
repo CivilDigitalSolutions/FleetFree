@@ -15,11 +15,16 @@
 //   saveMine(file)  -> write this person's change file
 //   saveSnapshot(s) -> write this person's snapshot
 //   writeFile(name, bytes)
+//   writeArchive(name, data), listArchives(), readArchive(name)
+//     archive files: in the team folder's Archive folder, which the sync
+//     never reads, or in this browser
 
 import { CHANGES_FORMAT, FORMAT_VERSION, isMemberId, isSnapshot } from './ops.js';
-import { idbGet, idbSet } from './idb.js';
+import { idbGet, idbSet, idbKeys } from './idb.js';
 
 export const TEAM_FILE = 'fleet-team.json';
+export const ARCHIVE_DIR = 'Archive';
+export const ARCHIVE_RE = /^archive-.+\.json$/;
 export const TEAM_FORMAT = 'fleet-team';
 const CHANGES_RE = /^changes-([a-z0-9-]{1,40})\.json$/;
 const SNAPSHOT_RE = /^snapshot-([a-z0-9-]{1,40})\.json$/;
@@ -168,6 +173,21 @@ export function folderBackend(dir, team, me) {
       seen.set(name, { lastModified, parsed: snap, kind: 'snapshot' });
     },
     writeFile: (name, bytes) => write(name, bytes),
+    async writeArchive(name, data) {
+      const sub = await dir.getDirectoryHandle(ARCHIVE_DIR, { create: true });
+      await writeHandle(await sub.getFileHandle(name, { create: true }), data);
+    },
+    async listArchives() {
+      let sub;
+      try { sub = await dir.getDirectoryHandle(ARCHIVE_DIR); } catch { return []; }
+      const names = [];
+      for await (const h of sub.values()) if (h.kind === 'file' && ARCHIVE_RE.test(h.name)) names.push(h.name);
+      return names.sort();
+    },
+    async readArchive(name) {
+      const sub = await dir.getDirectoryHandle(ARCHIVE_DIR);
+      return JSON.parse(await (await (await sub.getFileHandle(name)).getFile()).text());
+    },
     /** When a file in the folder was last written, or null if it is not there. */
     async fileModified(name) {
       try {
@@ -213,6 +233,18 @@ export function browserBackend(me) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    },
+    // Archives stay in this browser too; a copy of each is downloaded to keep.
+    async writeArchive(name, data) {
+      if (ARCHIVE_RE.test(name)) await idbSet(`browser:archive:${name}`, data);
+      this.writeFile(name, data);
+    },
+    async listArchives() {
+      return (await idbKeys()).filter((k) => typeof k === 'string' && k.startsWith('browser:archive:'))
+        .map((k) => k.slice('browser:archive:'.length)).sort();
+    },
+    async readArchive(name) {
+      return JSON.parse(await idbGet(`browser:archive:${name}`));
     },
     fileModified: async () => null,
     permission: async () => true,

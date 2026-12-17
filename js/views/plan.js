@@ -216,17 +216,21 @@ export async function render(root) {
     (l) => l.start <= d && l.end >= d && (l.teamId == null || teamId === undefined || l.teamId === teamId),
   );
 
+  // Days before archivedBefore come from the archive files: shown, not edited.
+  const isArchived = (d) => !!data.archivedBefore && d < data.archivedBefore;
+
   function cellHtml(veh, d, r, c) {
     const a = cells.get(`${veh.id}|${d}`);
     let cls = 'c';
     if (isWeekend(d)) cls += ' we';
     if (d === today) cls += ' td';
     if (data.holidays[d]) cls += ' ph';
+    if (isArchived(d)) cls += ' arch';
     if (!a) return `<td class="${cls}" data-r="${r}" data-c="${c}"></td>`;
     if (a.n) cls += ' note';
     if (a.c === '*') cls += ' masked';
     const info = codeInfo(a.c);
-    const title = `${veh.fleetNumber} · ${fmtDate(d, 'dm')}: ${info.label}${a.n ? ` - ${a.n}` : ''}`;
+    const title = `${veh.fleetNumber} · ${fmtDate(d, 'dm')}: ${info.label}${a.n ? ` - ${a.n}` : ''}${isArchived(d) ? ' (archived, read-only)' : ''}`;
     return `<td class="${cls}" data-r="${r}" data-c="${c}" style="${cellStyle(a.c)}" title="${esc(title)}">${a.c === '*' ? '–' : esc(a.c)}</td>`;
   }
 
@@ -272,7 +276,9 @@ export async function render(root) {
       const hol = data.holidays[d];
       const locks = locksOn(d);
       const title = [hol, ...locks.map((l) => `Lockdown: ${l.name}`)].filter(Boolean).join(' · ');
-      h += `<th class="d${isWeekend(d) ? ' we' : ''}${d === today ? ' td' : ''}${hol ? ' ph' : ''}${locks.length ? ' lock' : ''}" data-date="${d}"${title ? ` title="${esc(title)}"` : ''}><span>${hol ? 'Hol' : esc(fmtDate(d, 'dow').slice(0, 2))}</span><b>${dayNum(d)}</b></th>`;
+      const arch = isArchived(d) ? `Archived: read-only${data.archiveMissing ? ' (the archive file has not reached this computer yet)' : ''}` : '';
+      const tip = [title, arch].filter(Boolean).join(' · ');
+      h += `<th class="d${isWeekend(d) ? ' we' : ''}${d === today ? ' td' : ''}${hol ? ' ph' : ''}${locks.length ? ' lock' : ''}${arch ? ' arch' : ''}" data-date="${d}"${tip ? ` title="${esc(tip)}"` : ''}><span>${hol ? 'Hol' : esc(fmtDate(d, 'dow').slice(0, 2))}</span><b>${dayNum(d)}</b></th>`;
     }
     h += '</tr></thead>';
 
@@ -479,6 +485,11 @@ export async function render(root) {
 
   // ---- editing ----
   async function commit(changes, { record = true, moveRight = false } = {}) {
+    const open = changes.filter((ch) => !isArchived(ch.date));
+    if (open.length < changes.length) {
+      toast(`Days before ${fmtDate(data.archivedBefore, 'dmy')} are archived and read-only`, open.length ? 'info' : 'error');
+      changes = open;
+    }
     if (!changes.length) return;
     if (document.body.classList.contains('is-offline')) return toast('You are offline - changes cannot be saved', 'error');
     const prev = changes.map((ch) => {

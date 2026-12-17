@@ -74,6 +74,7 @@ If the file is open in Excel on the publisher's own computer, Windows locks it. 
 - **Someone clears their browser data.** Their changes are already in their change file in the folder. On their next visit they are asked their name again, and join as a new member.
 - **Someone deletes a file in the folder.** Restore it from the SharePoint recycle bin or version history. A backup from the menu also restores the whole fleet into a new folder.
 - **The publisher's computer is off.** A backup publisher's Fleet steps in once a change has waited 10 minutes (20 for the second backup), judged by the spreadsheet file's own modified time. Snapshots stay with the publisher, so they still have one writer.
+- **Archive.** The `Archive` folder holds year-end archives (`archive-….json` and `.xlsx`). Fleet reads them only to show archived days; leave them where they are. Archiving writes the files first and only then tells everyone to drop those days, so a failed write loses nothing.
 - **The publisher leaves.** Anyone can choose a new publisher under Team and publishing.
 
 ## Why not edit one Excel file together?

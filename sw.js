@@ -31,6 +31,7 @@ const SHELL = [
   'js/core/dates.js',
   'js/core/defaults.js',
   'js/core/offroad-rules.js',
+  'js/data/archive.js',
   'js/data/backends.js',
   'js/data/http.js',
   'js/data/idb.js',

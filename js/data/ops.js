@@ -129,6 +129,33 @@ export function cleanOp(op, by) {
 
 const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
+// ── The archive ────────────────────────────────────────────────────────────
+//
+// The plan and postings before `settings.archivedBefore` have been moved into
+// archive files (see archive.js) and are no longer part of the live fleet.
+// Every computer drops them as it applies the change that moves the date on,
+// and ignores any change to those days that arrives later (someone who was
+// offline, say): an archived period is closed. The date only ever moves
+// forward, so two people archiving at once cannot bring old days back.
+
+/** Collections keyed "vehicleId|date", which the archive takes. */
+export const DATED = ['alloc', 'post'];
+const DATED_SET = new Set(DATED);
+export const dateOfKey = (key) => key.slice(key.indexOf('|') + 1);
+export const archivedBefore = (state) => state.settings.get('main')?.archivedBefore || null;
+
+/** Drop the dated records before `before` from the live fleet. */
+export function pruneArchived(state, before) {
+  if (!before) return 0;
+  let n = 0;
+  for (const coll of DATED) {
+    for (const key of [...state[coll].keys()]) {
+      if (dateOfKey(key) < before) { state[coll].delete(key); n++; }
+    }
+  }
+  return n;
+}
+
 /**
  * Apply one change to the fleet, in place.
  *
@@ -137,7 +164,17 @@ const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
  * different values, where one of them is `me`.
  */
 export function applyOp(state, op, { prov = null, clashes = null, me = null } = {}) {
-  for (const [coll, rec, fields] of op.changes) {
+  const before = archivedBefore(state);
+  let moved = null;
+  for (let [coll, rec, fields] of op.changes) {
+    if (before && DATED_SET.has(coll) && dateOfKey(rec) < before) continue; // an archived day
+    if (coll === 'settings' && rec === 'main' && 'archivedBefore' in fields) {
+      const want = fields.archivedBefore;
+      if (typeof want !== 'string' || (before && want <= before)) {
+        fields = { ...fields };
+        delete fields.archivedBefore; // never backwards
+      } else moved = want;
+    }
     const m = state[coll];
     let r = m.get(rec);
     if (!r) {
@@ -161,6 +198,7 @@ export function applyOp(state, op, { prov = null, clashes = null, me = null } = 
       r[field] = value;
     }
   }
+  if (moved) pruneArchived(state, moved);
 }
 
 /**

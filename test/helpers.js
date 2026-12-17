@@ -26,6 +26,7 @@ export function memoryFolder() {
   return {
     files,
     written: new Map(), // name -> bytes, for published files
+    archives: new Map(), // name -> text or bytes, the Archive folder
     put,
     backendFor(me, { trimNow = false } = {}) {
       const mine = `changes-${me.id}.json`;
@@ -49,6 +50,9 @@ export function memoryFolder() {
         async saveMine(file) { put(mine, file); },
         async saveSnapshot(snap) { put(`snapshot-${me.id}.json`, snap); seen = signature(); },
         async writeFile(name, bytes) { folder.written.set(name, bytes); },
+        async writeArchive(name, data) { folder.archives.set(name, data); },
+        async listArchives() { return [...folder.archives.keys()].filter((n) => n.endsWith('.json')).sort(); },
+        async readArchive(name) { return JSON.parse(folder.archives.get(name)); },
         permission: async () => true,
       };
     },

@@ -21,7 +21,11 @@ import { DEFAULT_AVAILABILITY_CODES, DEFAULT_POSTING_TYPES, DEFAULT_ASSET_TYPES 
 import {
   HttpError, bad, forbidden, notFound, conflict, str, optInt, id, colour, Download,
 } from './http.js';
-import { makeSnapshot } from './ops.js';
+import { makeSnapshot, archivedBefore } from './ops.js';
+import {
+  buildArchive, archiveSheets, archiveProblem, countBefore, earliestDay, isArchive, KEEP_DAYS,
+} from './archive.js';
+import { writeXlsx } from '../sheets/xlsx.js';
 import {
   readRange, listTeams, listCodes, codeIndex, listPostingTypes, listAssetTypes, offroadReasons,
   lockdownsBetween, holidaysBetween, listVehicles, findVehicle, allocationsBetween, allocationChanges,
@@ -178,18 +182,21 @@ export function createService(store, { emit = () => {}, today = localToday } = {
 
   // ── The plan ─────────────────────────────────────────────────────────────
 
-  on('GET', '/plan', ({ query }) => {
+  on('GET', '/plan', async ({ query }) => {
     const { from, to } = readRange(query);
     const now = today();
+    const before = archivedBefore(S());
+    // Archived days come from the archive files, read-only.
+    const P = before && from < before ? await withArchived(from, to) : S();
     const teams = listTeams(S());
     const vehicles = listVehicles(S());
     const active = new Set(vehicles.map((v) => v.id));
-    const allocations = allocationsBetween(S(), from, to)
+    const allocations = allocationsBetween(P, from, to)
       .filter((a) => active.has(a.vehicleId))
       .sort((a, b) => a.vehicleId - b.vehicleId || a.date.localeCompare(b.date))
       .map((a) => (a.note ? [a.vehicleId, a.date, a.code, a.note] : [a.vehicleId, a.date, a.code]));
 
-    const available = teamAvailability(S(), from, to);
+    const available = teamAvailability(P, from, to);
     const dates = eachDate(from, to);
     const counts = {};
     const below = {};
@@ -231,6 +238,8 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       .map((t) => ({ id: t.id, code: t.code || t.name.slice(0, 3), name: t.name, safetyCritical: t.safetyCritical }));
     return {
       from, to, today: now, teams, vehicles, allocations, counts, below, unfit, items, itemTypes,
+      archivedBefore: before,
+      archiveMissing: P.archiveMissing || false,
       holidays: holidaysBetween(S(), from, to),
       lockdowns: lockdownsBetween(S(), from, to),
     };
@@ -250,6 +259,7 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       const vehicleId = Number(ch?.vehicleId);
       if (!known.has(vehicleId)) throw bad(`Change ${i + 1}: unknown vehicle`);
       if (!isValidIso(ch.date)) throw bad(`Change ${i + 1}: date must be YYYY-MM-DD`);
+      notArchived(ch.date);
       const typed = str(ch.code, 20);
       let code = null;
       if (typed) {
@@ -269,6 +279,7 @@ export function createService(store, { emit = () => {}, today = localToday } = {
 
   on('POST', '/allocations/pattern', ({ body: b = {} }) => {
     const { from, to } = readRange(b);
+    notArchived(from);
     const vehicles = Array.isArray(b.vehicleIds) ? b.vehicleIds.map(Number) : [];
     if (!vehicles.length) throw bad('Choose at least one vehicle');
     const pattern = Array.isArray(b.pattern) ? b.pattern.map((p) => str(p, 20)) : [];
@@ -557,15 +568,19 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     return { ok: true };
   });
 
-  on('GET', '/postings', ({ query }) => {
+  on('GET', '/postings', async ({ query }) => {
     const { from, to } = readRange(query, MAX_POSTING_RANGE);
     const active = new Set(listVehicles(S()).map((v) => v.id));
+    const before = archivedBefore(S());
+    const P = before && from < before ? await withArchived(from, to) : S();
     return {
       from,
       to,
       teamIds: null,
+      archivedBefore: before,
       types: listPostingTypes(S()),
-      postings: postingsBetween(S(), from, to).filter((p) => active.has(p.vehicleId)).map((p) => ({ ...p, canEdit: true })),
+      postings: postingsBetween(P, from, to).filter((p) => active.has(p.vehicleId))
+        .map((p) => ({ ...p, canEdit: !before || p.date >= before })),
     };
   });
 
@@ -582,6 +597,7 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       const vehicleId = Number(ch?.vehicleId);
       if (!active.has(vehicleId)) throw bad(`Change ${i + 1}: unknown vehicle`);
       if (!isValidIso(ch.date)) throw bad(`Change ${i + 1}: date must be YYYY-MM-DD`);
+      notArchived(ch.date);
       const typeId = ch.typeId == null || ch.typeId === '' ? null : Number(ch.typeId);
       if (typeId != null && !typeIds.has(typeId)) throw bad(`Change ${i + 1}: unknown posting type`);
       const time = str(ch.time, 5);
@@ -893,6 +909,102 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     emit({ type: 'offroad' });
     const [request] = withActions([requestOut(getRequest(r.id))]);
     return { request };
+  });
+
+  // ── Archive ──────────────────────────────────────────────────────────────
+
+  const notArchived = (date) => {
+    const before = archivedBefore(S());
+    if (before && date < before) throw bad(`Days before ${before} are archived and can no longer be changed`);
+  };
+
+  const archiveCache = new Map(); // file name -> archive, read once
+  async function archives() {
+    const names = (await store.backend.listArchives?.().catch(() => [])) || [];
+    const out = [];
+    for (const name of names) {
+      if (!archiveCache.has(name)) {
+        try {
+          const a = await store.backend.readArchive(name);
+          if (isArchive(a)) archiveCache.set(name, a);
+        } catch { /* half-synced, most likely: try again next time */ }
+      }
+      if (archiveCache.has(name)) out.push(archiveCache.get(name));
+    }
+    return out;
+  }
+
+  /**
+   * The live fleet with the archived plan and postings between from and to
+   * laid back in, for reading only. archiveMissing: some archived days in the
+   * range are in no archive this computer can see yet (still syncing).
+   */
+  async function withArchived(from, to) {
+    const all = await archives();
+    const list = all.filter((a) => a.from <= to && a.before > from);
+    const alloc = new Map(S().alloc);
+    const post = new Map(S().post);
+    for (const a of list) {
+      for (const [vid, d, code, note] of a.alloc) if (d >= from && d <= to) alloc.set(cellKey(vid, d), note ? { code, note } : { code });
+      for (const [vid, d, typeId, time, detail] of a.post) if (d >= from && d <= to) post.set(cellKey(vid, d), { typeId, time, detail });
+    }
+    // No archive file visible at all: OneDrive has not brought them down yet.
+    return { ...S(), alloc, post, archiveMissing: !all.length };
+  }
+
+  /** A sensible date to archive up to: 1 January of this year, or of last year if this one is too recent. */
+  const suggestedCutoff = () => {
+    const now = today();
+    let y = Number(now.slice(0, 4));
+    while (y > 1970 && `${y}-01-01` > addDays(now, -KEEP_DAYS)) y--;
+    return `${y}-01-01`;
+  };
+
+  on('GET', '/archive', async () => {
+    const s = S();
+    const suggested = suggestedCutoff();
+    return {
+      archivedBefore: archivedBefore(s),
+      earliest: earliestDay(s),
+      live: { plan: s.alloc.size, postings: s.post.size },
+      keepDays: KEEP_DAYS,
+      latestAllowed: addDays(today(), -KEEP_DAYS),
+      suggested,
+      suggestedCounts: countBefore(s, suggested),
+      archives: (await archives()).map((a) => ({
+        from: a.from, before: a.before, madeAt: a.madeAt, madeBy: a.madeBy?.name ?? null, counts: a.counts,
+      })),
+    };
+  });
+
+  on('GET', '/archive/count', ({ query }) => {
+    const before = String(query.before || '');
+    return { ...countBefore(S(), before), problem: archiveProblem(S(), before, today()) };
+  });
+
+  // Write the archive files, then move archivedBefore on, which drops those
+  // days from the live fleet on every computer.
+  on('POST', '/archive', async ({ body }) => {
+    const before = String(body?.before || '');
+    const problem = archiveProblem(S(), before, today());
+    if (problem) throw bad(problem);
+    if (!store.backend.writeArchive) throw bad('This fleet cannot keep archives');
+    const { archive, name, base } = buildArchive(S(), {
+      before, fleet: { id: store.backend.key, name: settings(S()).name }, by: { id: store.me.id, name: store.me.name },
+    });
+    await store.backend.writeArchive(name, JSON.stringify(archive));
+    let workbook = true;
+    try {
+      await store.backend.writeArchive(`${base}.xlsx`, await writeXlsx(archiveSheets(archive)));
+    } catch {
+      workbook = false; // the JSON file is the record; the workbook is a convenience
+    }
+    archiveCache.set(name, archive);
+    commit('archive.make', [['settings', 'main', { archivedBefore: before }]]);
+    emit({ type: 'plan' });
+    emit({ type: 'postings' });
+    emit({ type: 'setup' });
+    return { ok: true, name, base, workbook, counts: archive.counts, from: archive.from, before };
   });
 
   // ── Backup ───────────────────────────────────────────────────────────────
