@@ -17,6 +17,9 @@ import {
   ACTION_RESULT, ACTIVE_STATUSES, STATUSES, STATUS_LABELS, offroadActions, offroadBreakdown,
   offroadPlan, validateRequestDates, lockdownsFor, reasonFor,
 } from '../core/offroad-rules.js';
+import {
+  DUE_DATES, DUE_FIELDS, MAX_MILES, dueStatus, readingsByVehicle, serviceFor, usageHistory, weekOf, mileageKey,
+} from '../core/tracker.js';
 import { DEFAULT_AVAILABILITY_CODES, DEFAULT_POSTING_TYPES, DEFAULT_ASSET_TYPES } from '../core/defaults.js';
 import {
   HttpError, bad, forbidden, notFound, conflict, str, optInt, id, colour, Download,
@@ -238,6 +241,9 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       .map((t) => ({ id: t.id, code: t.code || t.name.slice(0, 3), name: t.name, safetyCritical: t.safetyCritical }));
     return {
       from, to, today: now, teams, vehicles, allocations, counts, below, unfit, items, itemTypes,
+      // Miles to the next service, for the amber and red row flags.
+      service: serviceMap(),
+      trackerColumns: DUE_DATES.map(([field, label]) => ({ field, label })),
       archivedBefore: before,
       archiveMissing: P.archiveMissing || false,
       holidays: holidaysBetween(S(), from, to),
@@ -387,7 +393,9 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       make: str(b.make, 60) || null,
       model: str(b.model, 60) || null,
       vehicleType: str(b.vehicleType, 60) || null,
-      vin: str(b.vin, 17).toUpperCase() || null,
+      identifier: str(b.identifier ?? b.vin, 40) || null,
+      vin: null, // replaced by identifier
+      location: str(b.location, 80) || null,
       teamId,
       sortOrder: nonNegative(b.sortOrder, 'Sort order') ?? 0,
       inServiceOn: optDate(b.inServiceOn, 'In service date'),
@@ -414,6 +422,110 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     emit({ type: 'setup' });
     emit({ type: 'plan' });
     return { ok: true };
+  });
+
+  // ── The tracker: service mileage, due dates, weekly mileage ─────────────
+
+  const serviceMap = () => {
+    const readings = readingsByVehicle(S());
+    const out = {};
+    for (const v of listVehicles(S())) {
+      const s = serviceFor(v, readings.get(v.id));
+      if (s.toGo != null) out[v.id] = { toGo: s.toGo, status: s.status, mileage: s.mileage, serviceMileage: s.serviceMileage };
+    }
+    return out;
+  };
+
+  const trackerRow = (v, readings, now, week = weekOf(now)) => {
+    const list = readings.get(v.id) || [];
+    return {
+      ...v,
+      service: serviceFor(v, list),
+      thisWeek: list.find((r) => r.week === week)?.miles ?? null,
+      lastWeek: list.filter((r) => r.week < week).at(-1) ?? null,
+      due: Object.fromEntries(DUE_FIELDS.map((f) => [f, dueStatus(v[f], now)])),
+    };
+  };
+
+  // Every vehicle with its tracker figures. `week` picks the week whose
+  // mileage is shown for entry (this week unless given).
+  on('GET', '/tracker', ({ query }) => {
+    const now = today();
+    const readings = readingsByVehicle(S());
+    const week = query.week && isValidIso(query.week) ? weekOf(query.week) : weekOf(now);
+    if (week > weekOf(now)) throw bad('That week has not started');
+    return {
+      today: now,
+      thisWeek: weekOf(now),
+      week,
+      teams: listTeams(S()),
+      columns: DUE_DATES.map(([field, label]) => ({ field, label })),
+      vehicles: listVehicles(S(), { includeRetired: query.retired === '1' }).map((v) => trackerRow(v, readings, now, week)),
+    };
+  });
+
+  // One or more tracker fields of a vehicle; anything not sent is left alone.
+  on('PATCH', '/vehicles/:id/tracker', ({ params, body: b = {} }) => {
+    const vid = id(params.id);
+    mustExist('vehicles', vid, 'vehicle');
+    const out = {};
+    const has = (k) => Object.hasOwn(b, k);
+    if (has('serviceMileage')) {
+      const n = nonNegative(b.serviceMileage, 'Service mileage');
+      if (n != null && n > MAX_MILES) throw bad('Service mileage is too large');
+      out.serviceMileage = n;
+    }
+    for (const [f, label] of DUE_DATES) if (has(f)) out[f] = optDate(b[f], label);
+    if (has('otherLabel')) out.otherLabel = str(b.otherLabel, 40) || null;
+    if (has('note')) out.note = str(b.note, 1000) || null;
+    if (has('location')) out.location = str(b.location, 80) || null;
+    if (has('identifier')) out.identifier = str(b.identifier, 40) || null;
+    if (!Object.keys(out).length) throw bad('Nothing to change');
+    commit('vehicle.tracker', [['vehicles', vid, out]]);
+    emit({ type: 'setup' });
+    emit({ type: 'plan' });
+    const row = trackerRow(findVehicle(S(), vid), readingsByVehicle(S()), today(), b.week && isValidIso(b.week) ? weekOf(b.week) : undefined);
+    return { ok: true, vehicle: row };
+  });
+
+  // The mileage for a week (this week unless one is given). Blank clears it.
+  on('PUT', '/mileage', ({ body: b = {} }) => {
+    const vid = id(b.vehicleId, 'vehicle');
+    mustExist('vehicles', vid, 'vehicle');
+    const date = b.week == null || b.week === '' ? today() : b.week;
+    if (!isValidIso(date)) throw bad('Week must be YYYY-MM-DD');
+    const week = weekOf(date);
+    if (week > weekOf(today())) throw bad('Mileage cannot be recorded for a week that has not started');
+    const miles = nonNegative(b.miles, 'Mileage');
+    if (miles != null && miles > MAX_MILES) throw bad('Mileage is too large');
+    const key = mileageKey(vid, week);
+    commit('mileage.record', [['mileage', key, miles == null
+      ? { deleted: true }
+      : { miles, at: new Date().toISOString(), by: store.me.id, deleted: false }]]);
+    emit({ type: 'plan' });
+    emit({ type: 'mileage', vehicleId: vid });
+    const list = readingsByVehicle(S()).get(vid) || [];
+    // Odometers only go up: say so if this reading does not fit its neighbours.
+    let warning = null;
+    if (miles != null) {
+      const before = list.filter((r) => r.week < week).at(-1);
+      const after = list.find((r) => r.week > week);
+      if (before && miles < before.miles) warning = `That is lower than the ${before.miles.toLocaleString()} recorded for the week of ${before.week}`;
+      else if (after && miles > after.miles) warning = `That is higher than the ${after.miles.toLocaleString()} recorded for the week of ${after.week}`;
+    }
+    const v = findVehicle(S(), vid);
+    return { ok: true, week, warning, service: serviceFor(v, list) };
+  });
+
+  on('GET', '/vehicles/:id/mileage', ({ params }) => {
+    const vid = id(params.id);
+    const v = findVehicle(S(), vid);
+    if (!v) throw notFound('No such vehicle');
+    const list = readingsByVehicle(S()).get(vid) || [];
+    return {
+      vehicle: trackerRow(v, readingsByVehicle(S()), today()),
+      history: usageHistory(list).map((r) => ({ ...r, byName: r.by ? store.memberName(r.by) : null })),
+    };
   });
 
   // ── Plan codes ───────────────────────────────────────────────────────────

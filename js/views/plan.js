@@ -6,7 +6,7 @@
 // arrow keys), then type a code, pick one from the palette, paste from a
 // spreadsheet, or apply a repeating pattern. Everyone else can look.
 
-import { get, put, post, qs } from '../api.js';
+import { get, put, post, patch, qs } from '../api.js';
 import { state, isPlanner, codeInfo, CATEGORY_LABELS, teamName } from '../state.js';
 import {
   $, $$, esc, html, toast, dialog, formDialog, addDays, eachDate, startOfWeek, todayIso,
@@ -306,8 +306,13 @@ export async function render(root) {
         const r = rows.length;
         rows.push(veh);
         const unfit = data.unfit[veh.id];
+        const svc = data.service?.[veh.id];
+        // Amber under 1000 miles to its service, red once it is due.
+        const svcFlag = svc && svc.status !== 'ok' ? svc.status : null;
+        const svcText = svcFlag ? (svc.toGo <= 0 ? `Service due: ${Math.abs(svc.toGo).toLocaleString()} miles over` : `Service in ${svc.toGo.toLocaleString()} miles`) : '';
+        const tip = [unfit ? `Unfit for duty: ${unfit.join('; ')}` : '', svcText].filter(Boolean).join(' · ');
         const sub = veh.restricted && !veh.registration ? 'Restricted' : [veh.registration, veh.model].filter(Boolean).join(' · ');
-        body += `<tr class="person vehicle${unfit ? ' unfit' : ''}"><th class="name" scope="row"><button class="linkish" data-vehicle="${veh.id}"${unfit ? ` title="${esc(`Unfit for duty: ${unfit.join('; ')}`)}"` : ''}><span class="nm">${esc(veh.fleetNumber)}</span>${veh.restricted ? '<span class="flag flag-restricted" title="Restricted vehicle">R</span>' : ''}${unfit ? '<span class="flag flag-unfit" aria-label="Unfit for duty">!</span>' : ''}<small class="sub">${esc(sub)}</small></button></th>`;
+        body += `<tr class="person vehicle${unfit ? ' unfit' : ''}${svcFlag ? ` svc-${svcFlag}` : ''}"><th class="name" scope="row"><button class="linkish" data-vehicle="${veh.id}"${tip ? ` title="${esc(tip)}"` : ''}><span class="nm">${esc(veh.fleetNumber)}</span>${veh.restricted ? '<span class="flag flag-restricted" title="Restricted vehicle">R</span>' : ''}${unfit ? '<span class="flag flag-unfit" aria-label="Unfit for duty">!</span>' : ''}${svcFlag ? `<span class="flag flag-svc-${svcFlag}" aria-label="${esc(svcText)}">${svc.toGo <= 0 ? 'S' : `${Math.max(0, Math.floor(svc.toGo / 100) / 10)}k`}</span>` : ''}<small class="sub">${esc(sub)}</small></button></th>`;
         itemCols.forEach((t, i) => { body += itemCell(veh, t, i); });
         dates.forEach((d, c) => { body += cellHtml(veh, d, r, c); });
         body += '</tr>';
@@ -667,28 +672,65 @@ export async function render(root) {
         <li><span class="chip empty"></span> Nothing planned: the vehicle counts as available</li>
         <li><span class="chip" style="${cellStyle('*')}">–</span> Not shown to you</li>
         <li><span class="chip legend-low">2</span> Team below its minimum that day</li>
-        <li><span class="chip legend-lock">2</span> Operational lockdown: routine work waits for sign-off</li>
+        <li><span class="chip legend-lock">2</span> Operational lockdown: routine off-road work is flagged</li>
+        <li><span class="flag flag-svc-due">0.8k</span> Under 1,000 miles to its next service (amber row)</li>
+        <li><span class="flag flag-svc-overdue">S</span> Service mileage reached (red row)</li>
         <li><span class="flag flag-unfit">!</span> A safety-critical item has expired: check before use</li>
         <li><span class="flag flag-restricted">R</span> Restricted vehicle</li>
       </ul>
       <p class="small muted">Duty codes count a vehicle as available; spare, off-road and other codes do not.</p>`, { wide: true });
   }
 
+  // The vehicle's details, with its notes, this week's mileage and its
+  // service mileage to edit, and its recent mileage history.
   async function showVehicle(id) {
     const veh = data.vehicles.find((x) => x.id === id);
     if (!veh) return;
+    let info;
+    try { info = await get(`/vehicles/${id}/mileage`); } catch (e) { return toast(e.message, 'error'); }
+    const v = info.vehicle;
+    const s = v.service;
     const unfit = data.unfit[id];
-    const d = dialog(veh.fleetNumber, html`
+    const svcLine = s.toGo == null
+      ? (s.serviceMileage == null ? 'Set the mileage its next service is due at to count down to it.' : 'Record its mileage to count down to its service.')
+      : s.toGo <= 0 ? `Service due: ${Math.abs(s.toGo).toLocaleString()} miles over` : `${s.toGo.toLocaleString()} miles to its next service`;
+    const recent = info.history.slice(0, 8);
+    const dueList = data.trackerColumns || [];
+    const d = formDialog(veh.fleetNumber, html`
       ${unfit ? html`<div class="warn-box"><strong>Unfit for duty until checked:</strong><ul>${unfit.map((u) => html`<li>${u}</li>`)}</ul></div>` : ''}
       <dl class="kv">
         <dt>Registration</dt><dd>${veh.registration || (veh.restricted ? 'Restricted' : '-')}</dd>
         ${veh.make || veh.model ? html`<dt>Make and model</dt><dd>${[veh.make, veh.model].filter(Boolean).join(' ')}</dd>` : ''}
         ${veh.vehicleType ? html`<dt>Type</dt><dd>${veh.vehicleType}</dd>` : ''}
+        ${v.identifier ? html`<dt>Identifier</dt><dd>${v.identifier}</dd>` : ''}
+        ${v.location ? html`<dt>Location</dt><dd>${v.location}</dd>` : ''}
         <dt>Team</dt><dd>${teamName(data.teams, veh.teamId)}</dd>
         ${veh.inServiceOn ? html`<dt>In service from</dt><dd>${fmtDate(veh.inServiceOn)}</dd>` : ''}
-        ${veh.note ? html`<dt>Note</dt><dd>${veh.note}</dd>` : ''}
-      </dl>`, {
-      actions: `<a class="btn" href="#/items/${id}">Tracked items</a><a class="btn btn-primary" href="#/offroad/new/${id}">Mark off the road</a>`,
+      </dl>
+      <p class="svc-line svc-${s.status || 'none'}">${svcLine}</p>
+      <div class="form-grid">
+        <label>Mileage this week (w/c ${fmtDate(startOfWeek(todayIso()), 'dm')})<input type="number" name="miles" min="0" step="1" inputmode="numeric" value="${v.thisWeek ?? ''}" placeholder="${v.lastWeek ? `Last: ${v.lastWeek.miles.toLocaleString()}` : 'Odometer reading'}" /></label>
+        <label>Next service due at (miles)<input type="number" name="serviceMileage" min="0" step="1" inputmode="numeric" value="${v.serviceMileage ?? ''}" /></label>
+        <label class="span2">Notes<textarea name="note" rows="3" maxlength="1000" placeholder="Anything the team should know about this vehicle">${v.note || ''}</textarea></label>
+      </div>
+      ${recent.length ? html`<h3>Mileage history</h3>
+        <table class="mini-table"><thead><tr><th>Week of</th><th>Mileage</th><th>Miles that week</th></tr></thead>
+        <tbody>${recent.map((h) => html`<tr><td>${fmtDate(h.week, 'dmy')}</td><td>${h.miles.toLocaleString()}</td><td>${h.used == null ? '' : h.weeks > 1 ? `${h.used.toLocaleString()} over ${h.weeks} weeks` : h.used.toLocaleString()}</td></tr>`)}</tbody></table>
+        ${info.history.length > recent.length ? html`<p class="small muted">${info.history.length - recent.length} earlier weeks on the Tracker.</p>` : ''}` : ''}
+      ${dueList.some((c) => v[c.field]) ? html`<h3>Due dates</h3><dl class="kv">${dueList.filter((c) => v[c.field]).map((c) => html`<dt>${c.field === 'otherDueOn' && v.otherLabel ? v.otherLabel : c.label}</dt><dd class="due-${v.due[c.field]}">${fmtDate(v[c.field], 'dmy')}</dd>`)}</dl>` : ''}`, async (f) => {
+      const changes = {};
+      if ((f.note || '') !== (v.note || '')) changes.note = f.note;
+      if (String(f.serviceMileage ?? '') !== String(v.serviceMileage ?? '')) changes.serviceMileage = f.serviceMileage;
+      if (Object.keys(changes).length) await patch(`/vehicles/${id}/tracker`, changes);
+      if (String(f.miles ?? '') !== String(v.thisWeek ?? '')) {
+        const r = await put('/mileage', { vehicleId: id, miles: f.miles });
+        if (r.warning) toast(r.warning, 'warn', 6000);
+      }
+      reloadSoon();
+    }, {
+      okLabel: 'Save',
+      wide: true,
+      extraActions: `<a class="btn" href="#/tracker">Tracker</a><a class="btn" href="#/items/${id}">Tracked items</a><a class="btn" href="#/offroad/new/${id}">Mark off the road</a>`,
     });
     d.addEventListener('click', (e) => { if (e.target.closest('a')) d.close(); });
   }

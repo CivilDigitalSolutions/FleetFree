@@ -37,6 +37,7 @@ export async function request(path, { method = 'GET', body, file } = {}) {
 export const get = (p) => request(p);
 export const post = (p, body) => request(p, { method: 'POST', body: body ?? {} });
 export const put = (p, body) => request(p, { method: 'PUT', body });
+export const patch = (p, body) => request(p, { method: 'PATCH', body });
 export const del = (p) => request(p, { method: 'DELETE' });
 export const upload = (p, file) => request(p, { method: 'POST', file });
 

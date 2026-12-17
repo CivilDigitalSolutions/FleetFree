@@ -13,10 +13,12 @@ import { $, html, toast, formDialog, todayIso, addDays, startOfWeek, fmtDate, pl
 const MAX_BYTES = 10 * 1024 * 1024;
 
 const EXPORTS = [
-  ['all', 'Everything: plan, vehicles, items and key'],
+  ['all', 'Everything: plan, vehicles, items, tracker, mileage and key'],
   ['plan', 'The plan'],
   ['vehicles', 'Vehicles'],
   ['items', 'Items on vehicles'],
+  ['tracker', 'Tracker: service mileage and due dates'],
+  ['mileage', 'Weekly mileage history'],
 ];
 
 const KINDS = {

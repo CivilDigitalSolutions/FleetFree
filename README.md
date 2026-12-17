@@ -29,6 +29,18 @@ In **This browser only** mode there is no team folder, so the spreadsheet is pub
 
 **Which weeks it shows.** The spreadsheet always shows this week, Monday to Sunday, plus the number of whole weeks before and after that you choose. Team and publishing shows the dates that covers today, and they move on by themselves each Monday.
 
+## The tracker
+
+**Tracker** shows a row per vehicle, with what needs tracking in the columns instead of days: location, identifier, this week's mileage, the latest reading, the mileage its next service is due at, miles to that service, and the dates for the next service, brake fluid, MOT, charcoal canister, red fire bottle, green fire bottle, an other date of your own (with what it is for), and PNC report renewal, then notes. Type in any cell and it is saved.
+
+- **Miles to service** counts down from the latest mileage to the service mileage. Under 1,000 miles the vehicle is flagged amber, here and on the plan; at or past it, red.
+- **Dates** due within 30 days are amber; overdue dates are red. *Needs attention* shows only vehicles with something amber or red.
+- **Weekly mileage.** Record each vehicle's odometer once a week in the Mileage column; Enter moves down to the next vehicle. Pick an earlier week to fill in one that was missed. Fleet keeps every week, so each vehicle has a history of use: click its fleet number for the weeks, miles used each week and its weekly average. A reading lower than an earlier week's is pointed out.
+- **On the plan**, clicking a vehicle opens its details, where you can add notes, record this week's mileage and set its service mileage.
+- The Tracker and the weekly mileage are in the full export; the published spreadsheet has the Tracker without notes, identifiers or restricted vehicles.
+
+Vehicles have an **Identifier** (your own reference, such as a call sign or asset number) and a **Location**, in place of the VIN. A VIN already entered shows as the identifier.
+
 ## Off the road
 
 Anyone in the team marks a vehicle off the road: **Off road → Mark a vehicle off the road**, or **Mark off the road** from a vehicle on the plan. Choose the vehicle, the reason and the days. Before you confirm, Fleet says how many planned days it takes, whether the team drops below its minimum, and whether it overlaps another booking or routine work falls in a lockdown. It goes onto the plan straight away; there is no approval.

@@ -75,6 +75,7 @@ export async function person(folder, name, id, { today = () => '2026-12-17', see
     get: call('GET'),
     post: call('POST'),
     put: call('PUT'),
+    patch: call('PATCH'),
     del: call('DELETE'),
     upload: (path, file) => api.handle('POST', path, { file }),
     /** Write this person's changes to the folder and read everyone else's. */

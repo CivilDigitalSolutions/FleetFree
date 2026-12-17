@@ -30,3 +30,6 @@ export function eachDate(from, to) {
   for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
   return out;
 }
+
+/** Monday of the week containing iso. */
+export const startOfWeek = (iso) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));

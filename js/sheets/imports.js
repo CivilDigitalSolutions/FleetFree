@@ -31,7 +31,8 @@ export const VEHICLE_COLUMNS = {
   make: /^(make|manufacturer)$/,
   model: /^model$/,
   vehicleType: /^(type|vehicle type|body|body type|class)$/,
-  vin: /^(vin|chassis|chassis (no|number))$/,
+  identifier: /^(identifier|custom id|custom identifier|id|reference|own ref|vin|chassis|chassis (no|number))$/,
+  location: /^(location|site|based at|current location|where kept)$/,
   team: /^(team|depot|base|station|group)$/,
   sortOrder: /^(sort|sort order|order)$/,
   inServiceOn: /^(in service|in service (on|from|date)|commissioned)$/,
@@ -55,7 +56,7 @@ export const ITEM_COLUMNS = {
 
 // How a changed field is named in a preview.
 const LABELS = {
-  registration: 'registration', make: 'make', model: 'model', vehicleType: 'type', vin: 'VIN',
+  registration: 'registration', make: 'make', model: 'model', vehicleType: 'type', identifier: 'identifier', location: 'location',
   teamId: 'team', newTeam: 'team', sortOrder: 'sort order', inServiceOn: 'in service date',
   active: 'active', restricted: 'restricted', note: 'note', position: 'position',
   serialNumber: 'serial number', fittedOn: 'fitted', lastCheckedOn: 'last checked', expiresOn: 'expires',
@@ -143,7 +144,8 @@ export function importVehicles(state, sheets, { apply, createTeams = false }) {
 
   const existing = live(state, 'vehicles').map((v) => ({
     id: v.id, fleetNumber: v.fleetNumber, registration: v.registration ?? null, make: v.make ?? null,
-    model: v.model ?? null, vehicleType: v.vehicleType ?? null, vin: v.vin ?? null, teamId: v.teamId ?? null,
+    model: v.model ?? null, vehicleType: v.vehicleType ?? null, identifier: v.identifier ?? v.vin ?? null,
+    location: v.location ?? null, teamId: v.teamId ?? null,
     sortOrder: v.sortOrder ?? 0, inServiceOn: v.inServiceOn ?? null, active: v.active !== false,
     restricted: !!v.restricted, note: v.note ?? null,
   }));
@@ -191,12 +193,10 @@ export function importVehicles(state, sheets, { apply, createTeams = false }) {
       else if (other && other !== current) r.error(`Row ${rowNo}: registration ${want.registration} belongs to ${other.fleetNumber}`);
       seenReg.set(rk, rowNo);
     }
-    for (const [k, max] of [['make', 60], ['model', 60], ['vehicleType', 60], ['note', 1000]]) {
+    for (const [k, max] of [['make', 60], ['model', 60], ['vehicleType', 60], ['identifier', 40], ['location', 80], ['note', 1000]]) {
       const v = t(k, max);
       if (v !== undefined) want[k] = v;
     }
-    const vin = t('vin', 17);
-    if (vin !== undefined) want.vin = vin.toUpperCase();
 
     const teamName = t('team', 80);
     if (teamName !== undefined) {
@@ -274,7 +274,7 @@ export function importVehicles(state, sheets, { apply, createTeams = false }) {
       const vid = newId();
       changes.push(['vehicles', vid, {
         id: vid, fleetNumber: p.fleetNumber, registration: null, make: null, model: null, vehicleType: null,
-        vin: null, teamId: null, sortOrder: 0, inServiceOn: null, active: true, restricted: false, note: null, ...w,
+        identifier: null, location: null, teamId: null, sortOrder: 0, inServiceOn: null, active: true, restricted: false, note: null, ...w,
       }]);
     } else {
       // Only the fields the sheet changes, so a colleague's edit to another

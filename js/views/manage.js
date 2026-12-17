@@ -83,7 +83,8 @@ async function vehicles(el) {
       <label>Make<input name="make" maxlength="60" value="${v?.make || ''}" /></label>
       <label>Model<input name="model" maxlength="60" value="${v?.model || ''}" /></label>
       <label>Type<input name="vehicleType" maxlength="60" value="${v?.vehicleType || ''}" placeholder="e.g. Van, 4x4, HGV" /></label>
-      <label>VIN<input name="vin" maxlength="17" value="${v?.vin || ''}" /></label>
+      <label>Identifier<input name="identifier" maxlength="40" value="${v?.identifier || ''}" placeholder="Your own reference, e.g. call sign or asset number" /></label>
+      <label>Location<input name="location" maxlength="80" value="${v?.location || ''}" placeholder="e.g. North depot" /></label>
       <label>Team<select name="teamId">${opt('', 'No team', v?.teamId)}${teamList.map((t) => opt(t.id, t.name, v?.teamId))}</select></label>
       <label>In service from<input type="date" name="inServiceOn" value="${v?.inServiceOn || ''}" /></label>
       <label>Sort order<input type="number" name="sortOrder" min="0" value="${v?.sortOrder ?? 0}" /></label>

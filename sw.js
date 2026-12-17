@@ -31,6 +31,7 @@ const SHELL = [
   'js/core/dates.js',
   'js/core/defaults.js',
   'js/core/offroad-rules.js',
+  'js/core/tracker.js',
   'js/data/archive.js',
   'js/data/backends.js',
   'js/data/http.js',
@@ -54,6 +55,7 @@ const SHELL = [
   'js/views/sheets.js',
   'js/views/start.js',
   'js/views/team.js',
+  'js/views/tracker.js',
 ];
 
 self.addEventListener('install', (event) => {

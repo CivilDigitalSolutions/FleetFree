@@ -16,6 +16,7 @@ const views = {
   day: () => import('./views/day.js'),
   offroad: () => import('./views/offroad.js'),
   items: () => import('./views/items.js'),
+  tracker: () => import('./views/tracker.js'),
   manage: () => import('./views/manage.js'),
   sheets: () => import('./views/sheets.js'),
   team: () => import('./views/team.js'),
@@ -73,6 +74,7 @@ function renderShell() {
     ['plan', 'Plan', '▦'],
     ['day', 'Day', '☀'],
     ['offroad', 'Off road', '⚑'],
+    ['tracker', 'Tracker', '◷'],
     ['items', 'Items', '✓'],
     ['manage', 'Manage', '⚙'],
   ];
@@ -132,6 +134,20 @@ function renderShell() {
   offInstall?.();
   offInstall = onInstallChange(showInstallItem);
 }
+
+// ---- Drop-downs (<details class="dropdown">) close on a click outside, or Escape ----
+document.addEventListener('pointerdown', (e) => {
+  for (const d of document.querySelectorAll('details.dropdown[open]')) {
+    if (!d.contains(e.target)) d.removeAttribute('open');
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  for (const d of document.querySelectorAll('details.dropdown[open]')) {
+    d.removeAttribute('open');
+    d.querySelector('summary')?.focus();
+  }
+});
 
 // ---- The off-road badge: vehicles off the road today ----
 async function updateBadges() {

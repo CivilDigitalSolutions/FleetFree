@@ -2725,3 +2725,49 @@ body:has(.banner:not([hidden])) .plan {
 .grid td.c.arch { opacity: .6; cursor: not-allowed; }
 .archive-card .arch-list { margin: 8px 0 0; padding-left: 18px; }
 .archive-card .arch-count { font-weight: 600; }
+
+/* ---- Service mileage: amber under 1000 miles to go, red once due ---- */
+.flag-svc-due { background: #f2a900; color: #1a1a1a; padding: 0 3px; }
+.flag-svc-overdue { background: var(--danger); color: #fff; }
+.grid tr.vehicle.svc-due .name { background-image: linear-gradient(rgba(242, 169, 0, .25), rgba(242, 169, 0, .25)); box-shadow: inset 3px 0 0 #f2a900; }
+.grid tr.vehicle.svc-overdue .name { background-image: linear-gradient(rgba(180, 35, 24, .25), rgba(180, 35, 24, .25)); box-shadow: inset 3px 0 0 var(--danger); }
+.grid tr.vehicle.svc-due td.c:not([style]) { background-color: rgba(242, 169, 0, .07); }
+.grid tr.vehicle.svc-overdue td.c:not([style]) { background-color: rgba(180, 35, 24, .07); }
+.svc-line { margin: 10px 0; padding: 6px 10px; border-radius: 6px; background: var(--surface-2, rgba(128,128,128,.12)); }
+.svc-line.svc-due { background: rgba(242, 169, 0, .2); }
+.svc-line.svc-overdue { background: rgba(180, 35, 24, .22); }
+.mini-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mini-table th, .mini-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border, rgba(128,128,128,.25)); }
+.due-overdue { color: var(--danger); font-weight: 600; }
+.due-due { color: #c98a00; font-weight: 600; }
+
+/* ---- The tracker: a row per vehicle, tracked figures in the columns ---- */
+.tracker { padding: 12px; display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
+.tracker .toolbar { flex-wrap: wrap; gap: 8px; }
+.tracker-help { margin: 6px 0 8px; }
+.tracker-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.tracker-grid { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: max-content; }
+.tracker-grid th, .tracker-grid td { padding: 2px 4px; border-bottom: 1px solid var(--border, rgba(128,128,128,.2)); border-right: 1px solid var(--border, rgba(128,128,128,.12)); white-space: nowrap; vertical-align: middle; background-color: var(--surface); }
+.tracker-grid thead th { position: sticky; top: 0; z-index: 2; text-align: left; font-weight: 600; padding: 6px 4px; background-color: var(--surface-2); }
+.tracker-grid .veh { position: sticky; left: 0; z-index: 1; min-width: 110px; }
+.tracker-grid thead .veh { z-index: 3; }
+.tracker-grid .veh .linkish { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+.tracker-grid .veh small { opacity: .7; }
+.tracker-grid input { font: inherit; width: 100%; box-sizing: border-box; border: 1px solid transparent; background: transparent; color: inherit; padding: 3px 4px; border-radius: 4px; }
+.tracker-grid input:hover { border-color: var(--border, rgba(128,128,128,.35)); }
+.tracker-grid input:focus { border-color: var(--sel); outline: none; background: var(--surface); }
+.tracker-grid input.saving { opacity: .5; }
+.tracker-grid td.num input { width: 90px; text-align: right; }
+.tracker-grid td.num { text-align: right; }
+.tracker-grid td.date input[type=date] { width: 132px; }
+.tracker-grid td.date .other-label { width: 90px; margin-bottom: 2px; }
+.tracker-grid td:nth-child(3) input { width: 120px; }
+.tracker-grid td:nth-child(4) input { width: 100px; }
+.tracker-grid td.notes input { width: 240px; }
+.tracker-grid td.togo { font-weight: 600; min-width: 80px; }
+.tracker-grid td.togo.svc-due, .tracker-grid td.due-due { background-image: linear-gradient(rgba(242, 169, 0, .25), rgba(242, 169, 0, .25)); }
+.tracker-grid td.togo.svc-overdue, .tracker-grid td.due-overdue { background-image: linear-gradient(rgba(180, 35, 24, .25), rgba(180, 35, 24, .25)); }
+.tracker-grid tr.svc-due .veh { box-shadow: inset 4px 0 0 #f2a900; background-image: linear-gradient(rgba(242, 169, 0, .22), rgba(242, 169, 0, .22)); }
+.tracker-grid tr.svc-overdue .veh { box-shadow: inset 4px 0 0 var(--danger); background-image: linear-gradient(rgba(180, 35, 24, .22), rgba(180, 35, 24, .22)); }
+.mini-table.usage .bar-cell { width: 30%; }
+.mini-table.usage .bar { display: block; height: 10px; border-radius: 3px; background: var(--primary); }

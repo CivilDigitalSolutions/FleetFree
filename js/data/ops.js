@@ -26,6 +26,7 @@ export const FORMAT_VERSION = 1;
 export const COLLECTIONS = [
   'settings', 'teams', 'vehicles', 'codes', 'postingTypes', 'assetTypes', 'assets',
   'lockdowns', 'holidays', 'offroad', 'offroadEvents', 'alloc', 'post',
+  'mileage', // one reading per vehicle per week, "vehicleId|monday"
 ];
 const KNOWN = new Set(COLLECTIONS);
 

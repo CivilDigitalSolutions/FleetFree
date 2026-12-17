@@ -3,6 +3,7 @@
 // the spreadsheet import and export, and the published read-only workbook.
 
 import { shortCode, OFFROAD_REASONS } from '../core/defaults.js';
+import { DUE_FIELDS } from '../core/tracker.js';
 import { isValidIso, daysBetween, eachDate } from '../core/dates.js';
 import { bad } from './http.js';
 
@@ -114,13 +115,18 @@ const vehicleOut = (v) => ({
   make: v.make ?? null,
   model: v.model ?? null,
   vehicleType: v.vehicleType ?? null,
-  vin: v.vin ?? null,
+  // A custom identifier of the team's own (it replaced the VIN, which it keeps).
+  identifier: v.identifier ?? v.vin ?? null,
+  location: v.location ?? null,
   teamId: v.teamId ?? null,
   sortOrder: v.sortOrder ?? 0,
   inServiceOn: v.inServiceOn ?? null,
   active: v.active !== false,
   restricted: !!v.restricted,
   note: v.note ?? null,
+  serviceMileage: Number.isFinite(v.serviceMileage) ? v.serviceMileage : null,
+  ...Object.fromEntries(DUE_FIELDS.map((f) => [f, v[f] ?? null])),
+  otherLabel: v.otherLabel ?? null,
 });
 
 export function findVehicle(state, vehicleId) {
@@ -150,7 +156,7 @@ export function vehicleFor(v, canSeeDetail) {
   return {
     id: v.id, fleetNumber: v.fleetNumber, teamId: v.teamId, sortOrder: v.sortOrder,
     inServiceOn: v.inServiceOn, active: v.active, restricted: true,
-    registration: null, make: null, model: null, vehicleType: null, vin: null, note: null,
+    registration: null, make: null, model: null, vehicleType: null, identifier: null, location: null, note: null,
   };
 }
 
