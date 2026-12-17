@@ -23,6 +23,8 @@ The chosen place is kept in the publisher's browser, on their computer only. If 
 
 In **This browser only** mode there is no team folder, so the spreadsheet is published only once you choose where to save it.
 
+**Sync and publish now** asks again for permission to write a file you chose, if the browser has forgotten it, then says which file it wrote, where and when. While a publisher has chosen their own place to save the spreadsheet, the copy in the team folder is not updated from their computer.
+
 **Backup publishers.** Add one or more under Team and publishing. If the publisher's Fleet is closed, the first backup's Fleet publishes once a change has waited 10 minutes for the spreadsheet (the second backup's after 20, and so on), so two computers never write it at once. Any publisher or backup can press **Sync and publish now**: it reads everyone's latest changes, merges them, then updates the spreadsheet.
 
 **Publishing is automatic, but needs a publisher's Fleet open.** There is no server, so with every publisher's browser closed nothing publishes. Changes made then appear in the spreadsheet as soon as a publisher or backup opens Fleet. Installing Fleet as an app and keeping it open on a computer that is on all day (a planning office PC, say) as a backup publisher keeps the spreadsheet current.
@@ -35,7 +37,7 @@ In **This browser only** mode there is no team folder, so the spreadsheet is pub
 
 - **Miles to service** counts down from the latest mileage to the service mileage. Under 1,000 miles the vehicle is flagged amber, here and on the plan; at or past it, red.
 - **Dates** due within 30 days are amber; overdue dates are red. *Needs attention* shows only vehicles with something amber or red.
-- **Weekly mileage.** Record each vehicle's odometer once a week in the Mileage column; Enter moves down to the next vehicle. Pick an earlier week to fill in one that was missed. Fleet keeps every week, so each vehicle has a history of use: click its fleet number for the weeks, miles used each week and its weekly average. A reading lower than an earlier week's is pointed out.
+- **Weekly mileage.** Record each vehicle's odometer once a week in the Mileage column; Enter moves down to the next vehicle. The last 4 months of weekly readings show in columns beside it, each with the miles used that week underneath, and can be filled in or corrected where they are; untick *Show the last 4 months of weekly mileage* to hide them. Pick an earlier week to fill in one that was missed. Fleet keeps every week, so each vehicle has a history of use: click its fleet number for the weeks, miles used each week and its weekly average. A reading lower than an earlier week's is pointed out.
 - **On the plan**, clicking a vehicle opens its details, where you can add notes, record this week's mileage and set its service mileage.
 - The Tracker and the weekly mileage are in the full export; the published spreadsheet has the Tracker without notes, identifiers or restricted vehicles.
 

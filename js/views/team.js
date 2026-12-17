@@ -54,7 +54,7 @@ export async function render(root, params, session) {
           <p class="muted small">The publisher's Fleet saves this spreadsheet a short while after changes stop: in the team folder, or wherever the publisher chooses. Share just that file with the people who need to see the plan, as view only. It holds the plan, today's postings, off-road bookings and items due, with private codes and restricted vehicles' details hidden.</p>
           ${fileAt ? html`<p class="small">The spreadsheet ${session.saveLocation.kind === 'chosen' ? 'you publish to' : 'in the team folder'} was last updated <strong>${when(new Date(fileAt).toISOString())}</strong>.</p>` : ''}
           ${mine ? html`<div class="save-where">
-            <div><span class="small muted">From this computer it is saved as</span><br>${whereText}</div>
+            <div><span class="small muted">From this computer it is saved as</span><br>${whereText}${loc.kind === 'chosen' && folder ? html`<br><span class="small warn">${s.publishFile} in the team folder is not updated from this computer while this place is chosen.</span>` : ''}</div>
             <div class="row-btns">
               ${supportsSaveLocation() ? html`<button class="btn" type="button" data-act="choose-location">${loc.kind === 'chosen' ? 'Change where it is saved…' : 'Choose where to save it…'}</button>` : ''}
               ${loc.kind === 'chosen' ? html`<button class="btn btn-ghost" type="button" data-act="forget-location">${folder ? 'Save it in the team folder instead' : 'Stop saving it'}</button>` : ''}
@@ -177,8 +177,11 @@ export async function render(root, params, session) {
     b.disabled = true;
     try {
       if (act === 'publish') {
-        await session.syncAndPublish();
-        toast(`Read everyone's latest changes and published ${session.saveLocation.name}`, 'success', 5000);
+        const info = await session.syncAndPublish();
+        const where = info.where === 'chosen'
+          ? 'in the place you chose on this computer'
+          : 'in the team folder';
+        toast(`Published ${info.name} ${where} at ${new Date(info.fileAt || Date.now()).toTimeString().slice(0, 8)} (${Math.max(1, Math.round(info.bytes / 1024))} KB), with everyone's latest changes.`, 'success', 8000);
       } else if (act === 'choose-location') {
         const chosen = await session.chooseSaveLocation();
         if (chosen) toast(`Saved ${chosen.name}. Fleet will keep it up to date.`, 'success', 5000);

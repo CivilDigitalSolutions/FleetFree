@@ -18,7 +18,7 @@ import {
   offroadPlan, validateRequestDates, lockdownsFor, reasonFor,
 } from '../core/offroad-rules.js';
 import {
-  DUE_DATES, DUE_FIELDS, MAX_MILES, dueStatus, readingsByVehicle, serviceFor, usageHistory, weekOf, mileageKey,
+  DUE_DATES, DUE_FIELDS, MAX_MILES, HISTORY_WEEKS, dueStatus, readingsByVehicle, serviceFor, usageHistory, weekOf, mileageKey,
 } from '../core/tracker.js';
 import { DEFAULT_AVAILABILITY_CODES, DEFAULT_POSTING_TYPES, DEFAULT_ASSET_TYPES } from '../core/defaults.js';
 import {
@@ -438,8 +438,14 @@ export function createService(store, { emit = () => {}, today = localToday } = {
 
   const trackerRow = (v, readings, now, week = weekOf(now)) => {
     const list = readings.get(v.id) || [];
+    // The last HISTORY_WEEKS weeks before this one, and the reading before
+    // them, so each week's miles used can be worked out.
+    const from = addDays(weekOf(now), -7 * (HISTORY_WEEKS + 1));
+    const weekly = {};
+    for (const r of list) if (r.week >= from) weekly[r.week] = r.miles;
     return {
       ...v,
+      weekly,
       service: serviceFor(v, list),
       thisWeek: list.find((r) => r.week === week)?.miles ?? null,
       lastWeek: list.filter((r) => r.week < week).at(-1) ?? null,
@@ -458,6 +464,7 @@ export function createService(store, { emit = () => {}, today = localToday } = {
       today: now,
       thisWeek: weekOf(now),
       week,
+      historyWeeks: Array.from({ length: HISTORY_WEEKS }, (_, i) => addDays(weekOf(now), -7 * (HISTORY_WEEKS - i))),
       teams: listTeams(S()),
       columns: DUE_DATES.map(([field, label]) => ({ field, label })),
       vehicles: listVehicles(S(), { includeRetired: query.retired === '1' }).map((v) => trackerRow(v, readings, now, week)),

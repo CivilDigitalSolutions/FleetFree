@@ -14,7 +14,7 @@ import { $, html, toast, dialog, todayIso, fmtDate, startOfWeek, debounce, store
 const STATUS_WORD = { overdue: 'Overdue', due: 'Due within 30 days', ok: 'In date' };
 
 export async function render(root) {
-  const v = { team: '', show: 'all', q: '', ...store.get('tracker', {}) };
+  const v = { team: '', show: 'all', q: '', history: true, ...store.get('tracker', {}) };
   const keep = () => store.set('tracker', v);
   let data = null;
   let week = startOfWeek(todayIso());
@@ -28,12 +28,11 @@ export async function render(root) {
           <option value="attention">Needs attention</option>
           <option value="nomiles">No mileage this week</option>
         </select></label>
-        <input type="search" data-f="q" placeholder="Fleet no., registration, location" aria-label="Find a vehicle" value="${v.q}" />
+        <label class="grow">Find <input type="search" data-f="q" placeholder="Fleet no., registration, location, identifier" value="${v.q}" /></label>
         <label>Mileage for the week of <input type="date" data-f="week" value="${week}" max="${week}" /></label>
-        <div class="spacer"></div>
-        <span class="small muted tracker-count"></span>
+        <label class="toggle check"><input type="checkbox" data-f="history" ${v.history ? 'checked' : ''} /> Show the last 4 months of weekly mileage</label>
       </div>
-      <p class="small muted tracker-help">Type in any cell and it is saved. Amber: under 1,000 miles to its service or due within 30 days. Red: due or overdue. Enter moves down the mileage column.</p>
+      <p class="small muted tracker-help"><strong class="tracker-count"></strong> · Type in any cell and it is saved. Amber: under 1,000 miles to its service or due within 30 days. Red: due or overdue. Enter moves down a mileage column. Earlier weeks can be filled in or corrected where they are.</p>
       <div class="tracker-wrap"><table class="tracker-grid"></table></div>
     </section>`;
   const table = $('.tracker-grid', root);
@@ -74,7 +73,8 @@ export async function render(root) {
       <td class="muted small">${teamName(r.teamId)}</td>
       <td><input data-k="location" maxlength="80" value="${r.location || ''}" aria-label="Location of ${r.fleetNumber}" /></td>
       <td><input data-k="identifier" maxlength="40" value="${r.identifier || ''}" aria-label="Identifier of ${r.fleetNumber}" /></td>
-      <td class="num"><input type="number" data-k="miles" min="0" step="1" inputmode="numeric" value="${r.thisWeek ?? ''}"
+      ${v.history ? historyCells(r) : ''}
+      <td class="num entry"><input type="number" data-k="miles" min="0" step="1" inputmode="numeric" value="${r.thisWeek ?? ''}"
         placeholder="${r.lastWeek && r.lastWeek.week < week ? r.lastWeek.miles.toLocaleString() : ''}"
         aria-label="Mileage of ${r.fleetNumber} for the week of ${week}" /></td>
       <td class="num small muted" title="${r.service.mileageWeek ? `Latest reading, week of ${r.service.mileageWeek}` : ''}">${r.service.mileage != null ? r.service.mileage.toLocaleString() : ''}${r.service.mileageWeek && (!thisWeek || r.service.mileageWeek !== week) ? html`<br><small>${fmtDate(r.service.mileageWeek, 'dm')}</small>` : ''}</td>
@@ -86,16 +86,33 @@ export async function render(root) {
     </tr>`;
   }
 
+  // Earlier weeks' readings, oldest first, each with the miles used that week.
+  function historyCells(r) {
+    const weeks = data.historyWeeks;
+    const readingBefore = (w) => {
+      let best = null;
+      for (const [k, m] of Object.entries(r.weekly || {})) if (k < w && (!best || k > best[0])) best = [k, m];
+      return best ? best[1] : null;
+    };
+    return html`${weeks.map((w, i) => {
+      const miles = r.weekly?.[w];
+      const prev = miles == null ? null : readingBefore(w);
+      const used = miles != null && prev != null ? miles - prev : null;
+      return html`<td class="num hist${i === 0 ? ' hist-first' : ''}${used != null && used < 0 ? ' hist-odd' : ''}"><input type="number" data-k="miles" data-week="${w}" min="0" step="1" inputmode="numeric" value="${miles ?? ''}" aria-label="Mileage of ${r.fleetNumber} for the week of ${w}" />${used != null ? html`<small class="used" title="Miles used since the reading before">${used >= 0 ? '+' : ''}${used.toLocaleString()}</small>` : ''}</td>`;
+    })}`;
+  }
+
   function draw() {
     const list = shown();
     $('.tracker-count', root).textContent = `${list.length} of ${data.vehicles.length} vehicles`;
     const head = html`<thead><tr>
       <th class="veh">Vehicle</th><th>Team</th><th>Location</th><th>Identifier</th>
-      <th class="num">Mileage<br><small>w/c ${fmtDate(week, 'dm')}</small></th><th class="num">Latest</th>
+      ${v.history ? html`${data.historyWeeks.map((w, i) => html`<th class="num hist${i === 0 ? ' hist-first' : ''}" title="Week of ${fmtDate(w, 'dmy')}">w/c<br><small>${fmtDate(w, 'dm')}</small></th>`)}` : ''}
+      <th class="num entry">Mileage<br><small>w/c ${fmtDate(week, 'dm')}</small></th><th class="num">Latest</th>
       <th class="num">Service at<br><small>miles</small></th><th class="num">Miles to service</th>
       ${data.columns.map((c) => html`<th class="date">${c.label}</th>`)}
       <th class="notes">Notes</th></tr></thead>`;
-    table.innerHTML = `${head}<tbody>${list.length ? list.map(rowHtml).join('') : `<tr><td class="empty" colspan="${10 + data.columns.length}">${data.vehicles.length ? 'No vehicles match.' : 'No vehicles yet: add them under Manage → Vehicles.'}</td></tr>`}</tbody>`;
+    table.innerHTML = `${head}<tbody>${list.length ? list.map(rowHtml).join('') : `<tr><td class="empty" colspan="${10 + data.columns.length + (v.history ? data.historyWeeks.length : 0)}">${data.vehicles.length ? 'No vehicles match.' : 'No vehicles yet: add them under Manage → Vehicles.'}</td></tr>`}</tbody>`;
   }
 
   // ---- saving a cell ----
@@ -109,19 +126,23 @@ export async function render(root) {
     try {
       let row;
       if (k === 'miles') {
-        const r = await put('/mileage', { vehicleId: id, week, miles: input.value.trim() });
+        const forWeek = input.dataset.week || week;
+        const r = await put('/mileage', { vehicleId: id, week: forWeek, miles: input.value.trim() });
         if (r.warning) toast(r.warning, 'warn', 6000);
         row = (await get(`/vehicles/${id}/mileage`)).vehicle;
         // The vehicle route reports this week; keep the week being entered.
-        row.thisWeek = input.value.trim() === '' ? null : Number(input.value);
+        const old = data.vehicles.find((x) => x.id === id);
+        const val = input.value.trim() === '' ? null : Number(input.value);
+        row.thisWeek = forWeek === week ? val : old.thisWeek;
       } else {
         row = (await patch(`/vehicles/${id}/tracker`, { [k]: input.value.trim(), week })).vehicle;
       }
       const i = data.vehicles.findIndex((x) => x.id === id);
       data.vehicles[i] = row;
-      const focusKey = document.activeElement?.closest?.('tr') === tr ? document.activeElement.dataset.k : null;
+      const act = document.activeElement?.closest?.('tr') === tr ? document.activeElement : null;
+      const sel = act ? `[data-k="${act.dataset.k}"]${act.dataset.week ? `[data-week="${act.dataset.week}"]` : ':not([data-week])'}` : null;
       tr.outerHTML = rowHtml(row);
-      if (focusKey) $(`tr[data-id="${id}"] [data-k="${focusKey}"]`, table)?.focus();
+      if (sel) $(`tr[data-id="${id}"] ${sel}`, table)?.focus();
     } catch (ex) {
       toast(ex.message, 'error', 6000);
       input.classList.remove('saving');
@@ -133,10 +154,10 @@ export async function render(root) {
     const input = e.target.closest('input[data-k]');
     if (!input || e.key !== 'Enter') return;
     e.preventDefault();
-    const k = input.dataset.k;
-    const next = input.closest('tr').nextElementSibling?.querySelector(`[data-k="${k}"]`);
+    const sel = `[data-k="${input.dataset.k}"]${input.dataset.week ? `[data-week="${input.dataset.week}"]` : ':not([data-week])'}`;
+    const nextId = input.closest('tr').nextElementSibling?.dataset.id;
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    if (next) setTimeout(() => { const el = $(`tr[data-id="${next.closest('tr').dataset.id}"] [data-k="${k}"]`, table); el?.focus(); el?.select?.(); }, 0);
+    if (nextId) setTimeout(() => { const el = $(`tr[data-id="${nextId}"] ${sel}`, table); el?.focus(); el?.select?.(); }, 0);
     else input.blur();
   });
 
@@ -170,6 +191,7 @@ export async function render(root) {
   root.addEventListener('change', (e) => {
     const f = e.target.dataset?.f;
     if (f === 'team' || f === 'show') { v[f] = e.target.value; keep(); draw(); }
+    if (f === 'history') { v.history = e.target.checked; keep(); draw(); }
     if (f === 'week') {
       const chosen = e.target.value || data.thisWeek;
       week = startOfWeek(chosen > data.today ? data.today : chosen);

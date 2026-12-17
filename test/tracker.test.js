@@ -121,3 +121,17 @@ test('the tracker and mileage go into the export, and the published copy leaves 
   assert.deepEqual(vs.rows[0].slice(5, 7), ['Identifier', 'Location']);
   assert.deepEqual(vs.rows.find((r) => r[0] === 'V1').slice(5, 7), ['Unit 7', 'Depot A']);
 });
+
+test('the tracker carries the last 17 weeks of readings, for its history columns', async () => {
+  const { ann, vid } = await setUp();
+  const monday = startOfWeek(today());
+  await ann.put('/mileage', { vehicleId: vid, week: addDays(monday, -7 * 20), miles: 1000 });
+  await ann.put('/mileage', { vehicleId: vid, week: addDays(monday, -7 * 17), miles: 2000 });
+  await ann.put('/mileage', { vehicleId: vid, week: addDays(monday, -7), miles: 9000 });
+  const t = await ann.get('/tracker');
+  assert.equal(t.historyWeeks.length, 17);
+  assert.equal(t.historyWeeks[0], addDays(monday, -7 * 17));
+  assert.equal(t.historyWeeks.at(-1), addDays(monday, -7));
+  const [row] = t.vehicles;
+  assert.deepEqual(row.weekly, { [addDays(monday, -7 * 17)]: 2000, [addDays(monday, -7)]: 9000 });
+});

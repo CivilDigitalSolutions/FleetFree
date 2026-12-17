@@ -13,6 +13,8 @@ export const SERVICE_WARN_MILES = 1000;
 /** A due date this many days away, or nearer, is flagged amber. */
 export const DUE_WARN_DAYS = 30;
 export const MAX_MILES = 9_999_999;
+/** Weeks of mileage the tracker shows before the current one: about four months. */
+export const HISTORY_WEEKS = 17;
 
 /** The tracked dates, in column order: [field, column heading]. */
 export const DUE_DATES = [

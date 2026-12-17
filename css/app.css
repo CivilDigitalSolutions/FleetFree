@@ -2743,7 +2743,12 @@ body:has(.banner:not([hidden])) .plan {
 
 /* ---- The tracker: a row per vehicle, tracked figures in the columns ---- */
 .tracker { padding: 12px; display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
-.tracker .toolbar { flex-wrap: wrap; gap: 8px; }
+.tracker .toolbar { flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.tracker .toolbar > label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.tracker .toolbar > label.grow { flex: 1 1 220px; max-width: 360px; }
+.tracker .toolbar select, .tracker .toolbar input { height: 36px; box-sizing: border-box; margin: 0; }
+.tracker .toolbar input[type=search] { width: 100%; }
+.tracker .toolbar .toggle { align-self: flex-end; }
 .tracker-help { margin: 6px 0 8px; }
 .tracker-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .tracker-grid { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: max-content; }
@@ -2771,3 +2776,13 @@ body:has(.banner:not([hidden])) .plan {
 .tracker-grid tr.svc-overdue .veh { box-shadow: inset 4px 0 0 var(--danger); background-image: linear-gradient(rgba(180, 35, 24, .22), rgba(180, 35, 24, .22)); }
 .mini-table.usage .bar-cell { width: 30%; }
 .mini-table.usage .bar { display: block; height: 10px; border-radius: 3px; background: var(--primary); }
+
+/* ---- Tracker: weekly mileage history columns ---- */
+.tracker-grid th.hist, .tracker-grid td.hist { background-color: var(--surface-2); min-width: 76px; }
+.tracker-grid th.hist-first, .tracker-grid td.hist-first { border-left: 2px solid var(--border-strong); }
+.tracker-grid td.hist input { width: 76px; text-align: right; }
+.tracker-grid td.hist .used { display: block; text-align: right; font-size: 11px; color: var(--muted); padding-right: 6px; line-height: 1.1; }
+.tracker-grid td.hist-odd .used { color: var(--danger); font-weight: 600; }
+.tracker-grid th.entry, .tracker-grid td.entry { border-left: 2px solid var(--primary); }
+.tracker .toolbar label.check { flex-direction: row; align-items: center; gap: 6px; height: 36px; }
+.tracker .toolbar label.check input { height: auto; }

@@ -134,15 +134,26 @@ export class Session extends EventTarget {
    * found in the merge is reported as usual. For any publisher, backup or not.
    */
   async syncAndPublish() {
+    await this.targetReady;
     if (!this.canPublish) throw new Error(this.isPublisher || this.isBackupPublisher ? 'Choose where to save the spreadsheet first' : 'Only a publisher can publish the spreadsheet');
+    // This runs from a click, so it can ask again for permission to write a
+    // chosen file (the browser forgets it when it restarts). Ask first: the
+    // click only counts for a few seconds.
+    if (this.target && (await this.target.handle.queryPermission(RW)) !== 'granted'
+      && (await this.target.handle.requestPermission(RW)) !== 'granted') {
+      throw new NeedsPermission(this.target.name);
+    }
     await this.store.refresh();
     await this.store.flush();
     const at = await this.publishedModified();
     const ago = at ? Date.now() - at : Infinity;
-    if (ago < RECENT_MS && Date.now() - this.lastPublished > RECENT_MS) {
+    // Written moments ago, and not by this computer (this session or an earlier one)?
+    const mine = await this.lastPublishedInfo();
+    const mineAt = Math.max(this.lastPublished, mine?.fileAt || 0);
+    if (ago < RECENT_MS && Math.abs(at - mineAt) > 2000) {
       throw new Error(`The spreadsheet was updated ${Math.max(1, Math.round(ago / 1000))} seconds ago from another computer. Wait a minute and try again, so OneDrive is not left with two versions.`);
     }
-    await this.publish();
+    return this.publish();
   }
   /** Where the spreadsheet is saved from this computer. */
   get saveLocation() {
@@ -278,6 +289,7 @@ export class Session extends EventTarget {
     const name = target ? target.name : this.settings.publishFile;
     try {
       await this.store.flush();
+      const before = await this.publishedModified();
       const bytes = await this.workbook();
       if (target) {
         // The browser keeps the permission while Fleet is open; after a
@@ -294,11 +306,19 @@ export class Session extends EventTarget {
       } else {
         await this.backend.writeFile(name, bytes);
       }
-      this.lastPublished = Date.now();
+      // Check the file really changed: a write can "succeed" into a file
+      // another program holds open.
+      const fileAt = await this.publishedModified();
+      if (fileAt != null && before != null && fileAt <= before) {
+        throw new Error(`${name} did not change when Fleet wrote it. If it is open in Excel on this computer, close it and try again.`);
+      }
+      this.lastPublished = fileAt || Date.now();
       this.publishError = null;
       const where = target ? 'chosen' : 'folder';
-      await idbSet(`published:${this.backend.key}`, { at: new Date().toISOString(), name, where }).catch(() => {});
-      this.dispatchEvent(new CustomEvent('status', { detail: { published: { at: new Date(), name, where } } }));
+      const info = { at: new Date().toISOString(), name, where, fileAt, bytes: bytes.length };
+      await idbSet(`published:${this.backend.key}`, info).catch(() => {});
+      this.dispatchEvent(new CustomEvent('status', { detail: { published: { ...info, at: new Date() } } }));
+      return info;
     } catch (e) {
       const err = e.name === 'NotFoundError'
         ? Object.assign(new Error(`${name} has been moved or deleted. Choose where to save it again under Team and publishing.`), { cause: e })
