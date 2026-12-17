@@ -9,6 +9,7 @@ import { $, $$, html, toast, store as prefs, dialog, esc, fmtDate } from './util
 import { renderStart } from './views/start.js';
 import { makeSnapshot } from './data/ops.js';
 import { versionLabel, buildLabel } from './version.js';
+import { initInstall, installMethod, onInstallChange, showInstallReminder } from './install.js';
 
 const views = {
   plan: () => import('./views/plan.js'),
@@ -22,6 +23,7 @@ const views = {
 
 let session = null;
 let onChanged = null;
+let offInstall = null;
 let cleanup = null;
 let routeToken = 0;
 
@@ -87,6 +89,7 @@ function renderShell() {
           <button class="menu-item" data-act="backup">Download a backup</button>
           <button class="menu-item" data-act="switch">Open another fleet</button>
           <button class="menu-item" data-act="theme">Switch light / dark</button>
+          <button class="menu-item" data-act="install" hidden>Install Fleet as an app</button>
         </div>
       </details>
     </header>
@@ -103,6 +106,7 @@ function renderShell() {
     if (!act) return;
     menu.open = false;
     if (act === 'switch') switchFleet();
+    else if (act === 'install') showInstallReminder({ force: true });
     else if (act === 'backup') downloadBackup();
     else if (act === 'theme') {
       const cur = document.documentElement.dataset.theme
@@ -115,6 +119,11 @@ function renderShell() {
   document.addEventListener('click', (e) => {
     if (menu.open && !menu.contains(e.target)) menu.open = false;
   });
+  const installItem = $('[data-act=install]');
+  const showInstallItem = () => { installItem.hidden = !installMethod(); };
+  showInstallItem();
+  offInstall?.();
+  offInstall = onInstallChange(showInstallItem);
 }
 
 // ---- The off-road badge: bookings waiting for someone to act ----
@@ -236,6 +245,7 @@ async function boot(opts = {}) {
 }
 
 onRoute(route);
+initInstall();
 
 const theme = prefs.get('theme');
 if (theme) document.documentElement.dataset.theme = theme;

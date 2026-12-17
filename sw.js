@@ -21,6 +21,7 @@ const SHELL = [
   'icons/apple-touch-icon.png',
   'js/api.js',
   'js/app.js',
+  'js/install.js',
   'js/router.js',
   'js/session.js',
   'js/state.js',

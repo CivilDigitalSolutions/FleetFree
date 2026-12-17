@@ -2379,3 +2379,74 @@ body:has(.banner:not([hidden])) .plan {
   text-align: right;
   margin: 0;
 }
+
+/* ---------- Install reminder ---------- */
+.install-card {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--bottom-h) + 16px);
+  z-index: 900;
+  width: min(380px, calc(100vw - 32px));
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 36px 14px 14px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(16, 24, 40, 0.25);
+  animation: install-in 0.25s ease-out;
+}
+.install-card img {
+  flex: none;
+  border-radius: 10px;
+}
+.install-text p {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.install-btns {
+  display: flex;
+  gap: 8px;
+}
+.install-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.install-close:hover {
+  background: var(--surface-2);
+}
+.ios-share {
+  display: inline-block;
+  font-weight: 700;
+}
+@media (max-width: 720px) {
+  .install-card {
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}
+@keyframes install-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .install-card {
+    animation: none;
+  }
+}
