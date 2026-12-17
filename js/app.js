@@ -8,6 +8,7 @@ import { state, loadMeta } from './state.js';
 import { $, $$, html, toast, store as prefs, dialog, esc, fmtDate } from './util.js';
 import { renderStart } from './views/start.js';
 import { makeSnapshot } from './data/ops.js';
+import { versionLabel, buildLabel } from './version.js';
 
 const views = {
   plan: () => import('./views/plan.js'),
@@ -71,7 +72,7 @@ function renderShell() {
   const where = session.backend.kind === 'folder' ? `Team folder: ${session.backend.label}` : 'Kept in this browser only';
   $('#app').innerHTML = html`
     <header class="topbar">
-      <a class="brand" href="#/plan" aria-label="Fleet home"><img src="icons/icon.svg" alt="" width="28" height="28" /><span>${state.meta.organisation.name}</span></a>
+      <a class="brand" href="#/plan" aria-label="Fleet home"><img src="icons/icon.svg" alt="" width="28" height="28" /><span>${state.meta.organisation.name}</span><small class="app-version" title="${buildLabel}">${versionLabel}</small></a>
       <nav class="tabs" aria-label="Main">
         ${nav.map(([k, label]) => html`<a href="#/${k}" data-nav="${k}">${label}<span class="nav-count" hidden></span></a>`)}
       </nav>
@@ -80,7 +81,7 @@ function renderShell() {
       <details class="menu">
         <summary class="btn btn-ghost" aria-label="Menu"><span class="avatar">${initials}</span></summary>
         <div class="menu-pop">
-          <div class="menu-head"><strong>${u.name}</strong><small>${where}</small></div>
+          <div class="menu-head"><strong>${u.name}</strong><small>${where}</small><small>Fleet ${buildLabel}</small></div>
           <a class="menu-item" href="#/team">Team and publishing</a>
           <a class="menu-item" href="#/sheets">Spreadsheets: import and export</a>
           <button class="menu-item" data-act="backup">Download a backup</button>

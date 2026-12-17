@@ -14,6 +14,7 @@ import {
 import { BROWSER_TEAM, browserBackend } from '../data/backends.js';
 import { Store } from '../data/store.js';
 import { isSnapshot, stateFromJSON } from '../data/ops.js';
+import { versionLabel, buildLabel } from '../version.js';
 
 function card(root, inner) {
   root.innerHTML = html`<main class="auth start"><div class="card auth-card">
@@ -71,6 +72,7 @@ export async function renderStart(root, { onOpened, choose = false }) {
       </ol>
       <p class="small muted">Each person's changes go in their own file, so OneDrive never has two versions of one file to choose between. Colleagues' changes usually appear within a minute.</p>
     </details>
+    <p class="start-version small muted" title="${buildLabel}">Fleet ${versionLabel}</p>
     <input type="file" accept=".json,application/json" data-restore-file hidden />`);
 
   root.onclick = async (e) => {

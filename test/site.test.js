@@ -29,6 +29,13 @@ test('no path is absolute, so the site works under /FleetFree/ on GitHub Pages',
   }
 });
 
+test('the version shown in the app matches package.json', async () => {
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const { VERSION, BUILD } = await import(pathToFileURL(join(root, 'js/version.js')).href);
+  assert.equal(VERSION, pkg.version);
+  assert.equal(BUILD, 'dev', 'BUILD is filled in by the publish workflow, not by hand');
+});
+
 test('the page may not send or fetch data anywhere', () => {
   const html = readFileSync(join(root, 'index.html'), 'utf8');
   const csp = /Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1] || '';

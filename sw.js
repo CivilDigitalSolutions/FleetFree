@@ -25,6 +25,7 @@ const SHELL = [
   'js/session.js',
   'js/state.js',
   'js/util.js',
+  'js/version.js',
   'js/core/assets-rules.js',
   'js/core/dates.js',
   'js/core/defaults.js',

@@ -72,3 +72,5 @@ npm start       # http://localhost:8080
 - `js/sheets/` reads and writes Excel and CSV files, with no libraries.
 
 Pushing to `main` runs the tests and publishes to GitHub Pages (`.github/workflows/pages.yml`).
+
+For a release, raise the version in both `package.json` and `js/version.js` (a test checks they match). The app shows it next to its name, and the menu adds the build, which is the commit it was published from.

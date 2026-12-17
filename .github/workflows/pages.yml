@@ -44,6 +44,9 @@ jobs:
           # Each release gets its own offline cache, so browsers pick it up.
           sed -i "s/^const VERSION = 'dev';/const VERSION = '${GITHUB_SHA::12}';/" _site/sw.js
           grep -q "const VERSION = '${GITHUB_SHA::12}'" _site/sw.js
+          # The build shown next to the version number in the app.
+          sed -i "s/^export const BUILD = 'dev';/export const BUILD = '${GITHUB_SHA::7}';/" _site/js/version.js
+          grep -q "export const BUILD = '${GITHUB_SHA::7}'" _site/js/version.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

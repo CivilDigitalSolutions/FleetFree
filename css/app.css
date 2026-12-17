@@ -2295,3 +2295,87 @@ a.menu-item {
 .clash-list p {
   margin: 0 0 8px;
 }
+
+/* ---------- App shell: the page itself never scrolls ----------
+   The header, any banner and (on phones) the bottom bar are fixed parts of
+   the layout. Only #view scrolls, and only up and down; anything wide scrolls
+   sideways inside its own box (the plan grid, tables, toolbars). So a scroll
+   or a bounce can never pull the header down, and the left edge never moves. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  position: fixed;
+  inset: 0;
+}
+#app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#app > .topbar,
+#app > .banner,
+#app > .bottom-nav {
+  flex: none;
+}
+#app > .topbar {
+  position: relative;
+}
+#view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body[data-view='plan'] #view {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.plan,
+body:has(.banner:not([hidden])) .plan {
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.grid-wrap,
+.table-wrap,
+.plan .toolbar,
+.tabs,
+.subtabs {
+  overscroll-behavior-x: contain;
+}
+#app > .auth {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 720px) {
+  #app > .bottom-nav {
+    position: static;
+    order: 10;
+  }
+  #view {
+    padding-bottom: 0;
+  }
+}
+
+/* ---------- Version label ---------- */
+.app-version {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.7;
+  margin-top: 6px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.start-version {
+  text-align: right;
+  margin: 0;
+}

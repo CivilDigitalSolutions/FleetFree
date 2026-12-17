@@ -1,10 +1,12 @@
 {
   "name": "fleet-free",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Free, browser-only fleet planning. Data stays on your computer or in your own SharePoint/OneDrive folder.",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "start": "node scripts/serve.js"
