@@ -2450,3 +2450,21 @@ body:has(.banner:not([hidden])) .plan {
     animation: none;
   }
 }
+
+/* ---------- Where the published spreadsheet is saved ---------- */
+.save-where {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.save-where p {
+  margin: 0;
+}
+.banner-btn {
+  margin-left: 8px;
+}

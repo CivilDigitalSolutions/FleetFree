@@ -4,7 +4,7 @@
 import { get, put, saveFile } from '../api.js';
 import { loadMeta } from '../state.js';
 import { $, html, toast, formDialog, fmtDate } from '../util.js';
-import { supportsFolders, pickFolder, inspectFolder, createFolderSession } from '../session.js';
+import { supportsFolders, supportsSaveLocation, pickFolder, inspectFolder, createFolderSession } from '../session.js';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const when = (iso) => (iso ? `${fmtDate(iso.slice(0, 10), 'dm')} ${new Date(iso).toTimeString().slice(0, 5)}` : 'Not yet');
@@ -15,6 +15,12 @@ export async function render(root, params, session) {
     const s = t.settings;
     const folder = t.kind === 'folder';
     const published = await session.lastPublishedInfo();
+    await session.targetReady;
+    const loc = session.saveLocation;
+    const mine = t.isPublisher;
+    const whereText = loc.kind === 'chosen'
+      ? html`<strong>${loc.name}</strong>, in the place you chose on this computer`
+      : loc.kind === 'folder' ? html`<strong>${loc.name}</strong>, in the team folder` : 'Nowhere yet: choose where to save it';
     root.innerHTML = html`
       <section class="admin team-page">
         <div class="toolbar"><div><h2>Team and publishing</h2>
@@ -40,22 +46,33 @@ export async function render(root, params, session) {
 
         <form class="card" data-form="publish">
           <h3>Read-only spreadsheet for viewers</h3>
-          <p class="muted small">One person's Fleet writes <strong>${s.publishFile}</strong>${folder ? ' into the team folder' : ''}, a short while after changes stop. Share just that file with the people who need to see the plan, as view only. It holds the plan, today's postings, off-road bookings and items due, with private codes and restricted vehicles' details hidden.</p>
+          <p class="muted small">The publisher's Fleet saves this spreadsheet a short while after changes stop: in the team folder, or wherever the publisher chooses. Share just that file with the people who need to see the plan, as view only. It holds the plan, today's postings, off-road bookings and items due, with private codes and restricted vehicles' details hidden.</p>
+          ${mine ? html`<div class="save-where">
+            <div><span class="small muted">Saved as</span><br>${whereText}</div>
+            <div class="row-btns">
+              ${supportsSaveLocation() ? html`<button class="btn" type="button" data-act="choose-location">${loc.kind === 'chosen' ? 'Change where it is saved…' : 'Choose where to save it…'}</button>` : ''}
+              ${loc.kind === 'chosen' ? html`<button class="btn btn-ghost" type="button" data-act="forget-location">${folder ? 'Save it in the team folder instead' : 'Stop saving it'}</button>` : ''}
+            </div>
+            <p class="small muted">${supportsSaveLocation()
+              ? html`You could choose a SharePoint library or Teams channel folder that viewers can open but not change. The place you choose is kept in this browser on this computer only. If someone else becomes publisher, their Fleet saves ${folder ? 'in the team folder' : 'nowhere'} until they choose a place.`
+              : 'Choosing where to save it needs Microsoft Edge or Google Chrome.'}</p>
+          </div>` : ''}
           <div class="form-grid">
             <label>Publisher<select name="publisher" ${folder ? '' : 'disabled'}>
               <option value="">Nobody (not published)</option>
               ${t.members.map((m) => html`<option value="${m.id}" ${m.id === s.publisher ? 'selected' : ''}>${m.name}${m.you ? ' (you)' : ''}</option>`)}
             </select></label>
-            <label>File name<input name="publishFile" required maxlength="80" value="${s.publishFile}" /></label>
+            <label>File name in the team folder<input name="publishFile" required maxlength="80" value="${s.publishFile}" /></label>
             <label>Weeks before this week<input type="number" name="publishWeeksBack" min="0" max="8" value="${s.publishWeeksBack}" /></label>
             <label>Weeks after this week<input type="number" name="publishWeeksAhead" min="0" max="52" value="${s.publishWeeksAhead}" /></label>
             <p class="span2 small muted">Choose someone whose computer is on most days. Only the publisher writes the file, so OneDrive never has two versions to choose between. The publisher's Fleet also keeps a snapshot that stops change files growing.</p>
             <div class="span2 row-btns">
               <button class="btn btn-primary" type="submit">Save</button>
-              ${folder && t.isPublisher ? html`<button class="btn" type="button" data-act="publish">Publish now</button>` : ''}
+              ${session.canPublish ? html`<button class="btn" type="button" data-act="publish">Publish now</button>` : ''}
               <button class="btn" type="button" data-act="download">Download a copy</button>
             </div>
-            ${folder ? html`<p class="span2 small">${t.isPublisher ? html`Last published from this computer: <strong>${when(published?.at)}</strong>.` : html`Published by ${t.publisherName || 'nobody yet'}.`}</p>` : ''}
+            ${mine ? html`<p class="span2 small">Last published from this computer: <strong>${when(published?.at)}</strong>${published?.name ? html` (${published.name})` : ''}.${session.publishError ? html` <span class="warn">Not published: ${session.publishError.message}</span>` : ''}</p>`
+              : folder ? html`<p class="span2 small">Published by ${t.publisherName || 'nobody yet'}.</p>` : ''}
           </div>
         </form>
 
@@ -92,7 +109,13 @@ export async function render(root, params, session) {
     try {
       if (act === 'publish') {
         await session.publish();
-        toast(`Published ${session.settings.publishFile}`, 'success');
+        toast(`Published ${session.saveLocation.name}`, 'success');
+      } else if (act === 'choose-location') {
+        const chosen = await session.chooseSaveLocation();
+        if (chosen) toast(`Saved ${chosen.name}. Fleet will keep it up to date.`, 'success', 5000);
+      } else if (act === 'forget-location') {
+        await session.forgetSaveLocation();
+        toast(session.backend.kind === 'folder' ? 'The spreadsheet will be saved in the team folder' : 'Fleet will stop saving the spreadsheet', 'success');
       } else if (act === 'download') {
         saveFile(session.settings.publishFile, await session.workbook(), XLSX);
       } else if (act === 'snapshot') {

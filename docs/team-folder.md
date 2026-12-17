@@ -63,6 +63,8 @@ The publisher's Fleet writes `Fleet-plan.xlsx` 15 seconds after changes stop, an
 
 Private codes show as `*`. Restricted vehicles keep their fleet number and team, but lose their registration and details, and their bookings and items are left out.
 
+The publisher can choose to save it somewhere other than the team folder, under Team and publishing (Edge and Chrome only). Fleet then writes to the file they picked, for example in a library viewers can only read. Browsers only let a page write to a file the person picked, and that permission can't be shared, so the choice belongs to the publisher's own computer. If permission lapses after a restart, Fleet stops publishing and shows an **Allow** button until someone clicks it. If the file is moved or deleted, Fleet says so and waits for a new choice.
+
 If the file is open in Excel on the publisher's own computer, Windows locks it. Fleet tries again a minute later and says so at the top of the screen.
 
 ## When things go wrong

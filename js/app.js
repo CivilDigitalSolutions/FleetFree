@@ -139,12 +139,27 @@ async function updateBadges() {
   } catch { /* the badge just stays as it was */ }
 }
 
-function setBanner(text, kind = '') {
+// One banner at a time. `owner` says what raised it, so clearing one kind of
+// problem (a save that worked) does not hide another (a publish that needs a click).
+function setBanner(text, kind = '', { owner = 'save', action = null } = {}) {
   const b = $('#banner');
   if (!b) return;
-  b.hidden = !text;
-  b.textContent = text || '';
+  if (!text) {
+    if (b.dataset.owner === owner) { b.hidden = true; b.textContent = ''; delete b.dataset.owner; }
+    return;
+  }
+  b.hidden = false;
+  b.textContent = text;
   b.dataset.kind = kind;
+  b.dataset.owner = owner;
+  if (action) {
+    const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm banner-btn', textContent: action.label });
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { await action.run(); } catch (e) { toast(e.message, 'error', 6000); } finally { btn.disabled = false; }
+    };
+    b.append(' ', btn);
+  }
 }
 
 function setSyncState(text) {
@@ -224,8 +239,18 @@ async function opened(s) {
         ? `Your changes could not be saved to the team folder (${d.saveError.message}). They are kept in this browser and will be saved when the folder can be written again.`
         : '', d.saveError ? 'warn' : '');
     }
-    if (d.readError) setBanner(`The team folder cannot be read right now (${d.readError.message}). Check it is still synced, then reload.`, 'warn');
-    if (d.publishError) setSyncState('Spreadsheet not published - is it open in Excel on this computer?');
+    if (d.readError) setBanner(`The team folder cannot be read right now (${d.readError.message}). Check it is still synced, then reload.`, 'warn', { owner: 'read' });
+    if (d.needsPermission) {
+      setBanner(`${d.publishError.message}, so viewers see the latest plan.`, 'warn', {
+        owner: 'publish',
+        action: { label: 'Allow', run: async () => { if (await s.allowSaveLocation()) toast('Published', 'success'); } },
+      });
+    } else if (d.publishError) {
+      setSyncState(d.publishError.name === 'NotFoundError' || /moved or deleted/.test(d.publishError.message)
+        ? 'Spreadsheet not published - its file has been moved'
+        : 'Spreadsheet not published - is it open in Excel on this computer?');
+    }
+    if (d.published || ('publishError' in d && !d.publishError)) setBanner('', '', { owner: 'publish' });
     if (d.published) setSyncState(`Published ${d.published.at.toTimeString().slice(0, 5)}`);
   });
   onChanged = (e) => {

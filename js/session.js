@@ -8,7 +8,10 @@
 //    is visible, and when it comes back into view.
 //  - The publisher's jobs: write the read-only spreadsheet for viewers a short
 //    while after changes stop, and now and then a snapshot so change files
-//    stay small.
+//    stay small. The spreadsheet goes in the team folder, or in a file the
+//    publisher chose anywhere on their computer (say a SharePoint library
+//    that viewers can only read). That choice is a file handle, kept in this
+//    browser for this fleet: it cannot be shared, so it is per computer.
 
 import { Store } from './data/store.js';
 import { createService, seedChanges } from './data/service.js';
@@ -26,8 +29,21 @@ import { setService, emitApiEvent } from './api.js';
 const POLL_MS = 5000;
 const PUBLISH_QUIET_MS = 15_000;
 const PUBLISH_MIN_GAP_MS = 60_000;
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const RW = { mode: 'readwrite' };
 
 export { supportsFolders };
+
+/** Whether this browser can save the spreadsheet to a file the person chooses (Edge, Chrome). */
+export const supportsSaveLocation = () => typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function';
+
+/** The publish failed because the browser needs the person's permission again for the chosen file. */
+export class NeedsPermission extends Error {
+  constructor(name) {
+    super(`Fleet needs your permission to keep saving ${name}`);
+    this.name = 'NeedsPermission';
+  }
+}
 
 /** What was open last time: { kind: 'folder', handle, teamId, name } or { kind: 'browser' }. */
 export const lastOpened = () => idbGet('last').catch(() => null);
@@ -72,6 +88,8 @@ export class Session extends EventTarget {
     this.lastPublished = 0;
     this.publishError = null;
     this.busy = false;
+    this.target = null; // { handle, name, chosenAt }: where the publisher chose to save the spreadsheet
+    this.targetReady = idbGet(this.targetKey).then((t) => { this.target = t?.handle ? t : null; }).catch(() => {});
     this.service = createService(store, {
       emit: (ev) => queueMicrotask(() => this.changed(ev, 'local')),
     });
@@ -86,12 +104,59 @@ export class Session extends EventTarget {
 
   get settings() { return settings(this.store.state); }
   get isPublisher() { return this.settings.publisher === this.store.me.id; }
-  get canPublishToFolder() { return this.backend.kind === 'folder' && this.isPublisher; }
+  get targetKey() { return `publishTarget:${this.backend.key}:${this.store.me.id}`; }
+  /** Whether this computer writes the spreadsheet: it is the publisher's, and there is somewhere to write it. */
+  get canPublish() { return this.isPublisher && (this.backend.kind === 'folder' || !!this.target); }
+  /** Where the spreadsheet is saved from this computer. */
+  get saveLocation() {
+    if (this.target) return { kind: 'chosen', name: this.target.name, chosenAt: this.target.chosenAt };
+    if (this.backend.kind === 'folder') return { kind: 'folder', name: this.settings.publishFile };
+    return { kind: 'none' };
+  }
+
+  /** Ask where to save the spreadsheet, then save it there now. Needs a click. */
+  async chooseSaveLocation() {
+    if (!supportsSaveLocation()) throw new Error('Choosing where to save needs Microsoft Edge or Google Chrome');
+    let handle;
+    try {
+      handle = await window.showSaveFilePicker({
+        id: 'fleet-published',
+        suggestedName: this.target?.name || this.settings.publishFile,
+        types: [{ description: 'Excel workbook', accept: { [XLSX_TYPE]: ['.xlsx'] } }],
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') return null;
+      throw e;
+    }
+    const target = { handle, name: handle.name, chosenAt: new Date().toISOString() };
+    await idbSet(this.targetKey, target);
+    this.target = target;
+    if (this.isPublisher) await this.publish();
+    return target;
+  }
+
+  /** Go back to saving in the team folder (or, in this browser only, to not publishing). */
+  async forgetSaveLocation() {
+    await idbDel(this.targetKey).catch(() => {});
+    this.target = null;
+    clearTimeout(this.publishTimer);
+    this.publishError = null;
+    this.dispatchEvent(new CustomEvent('status', { detail: { publishError: null } }));
+    if (this.canPublish) this.schedulePublish();
+  }
+
+  /** Give permission again for the chosen file, then publish. Needs a click. */
+  async allowSaveLocation() {
+    if (!this.target) return false;
+    if ((await this.target.handle.requestPermission(RW)) !== 'granted') return false;
+    await this.publish();
+    return true;
+  }
 
   changed(ev, source) {
     window.dispatchEvent(new CustomEvent('fleet:changed', { detail: { ...ev, source } }));
     if (ev.type === 'setup') emitApiEvent({ type: 'setup' });
-    if (this.canPublishToFolder) this.schedulePublish();
+    if (this.canPublish) this.schedulePublish();
   }
 
   start() {
@@ -147,22 +212,47 @@ export class Session extends EventTarget {
 
   /** Write the read-only workbook into the team folder (the publisher only). */
   async publish() {
-    if (!this.canPublishToFolder) throw new Error('Only the publisher writes the shared spreadsheet');
+    await this.targetReady;
+    if (!this.isPublisher) throw new Error('Only the publisher writes the shared spreadsheet');
+    if (!this.canPublish) throw new Error('Choose where to save the spreadsheet first');
     clearTimeout(this.publishTimer);
+    const target = this.target;
+    const name = target ? target.name : this.settings.publishFile;
     try {
       await this.store.flush();
-      const name = this.settings.publishFile;
-      await this.backend.writeFile(name, await this.workbook());
+      const bytes = await this.workbook();
+      if (target) {
+        // The browser keeps the permission while Fleet is open; after a
+        // restart it may need asking again, which only a click can do.
+        if ((await target.handle.queryPermission(RW)) !== 'granted') throw new NeedsPermission(name);
+        const w = await target.handle.createWritable();
+        try {
+          await w.write(bytes);
+          await w.close();
+        } catch (e) {
+          await w.abort().catch(() => {});
+          throw e;
+        }
+      } else {
+        await this.backend.writeFile(name, bytes);
+      }
       this.lastPublished = Date.now();
       this.publishError = null;
-      await idbSet(`published:${this.backend.key}`, { at: new Date().toISOString(), name }).catch(() => {});
-      this.dispatchEvent(new CustomEvent('status', { detail: { published: { at: new Date(), name } } }));
+      const where = target ? 'chosen' : 'folder';
+      await idbSet(`published:${this.backend.key}`, { at: new Date().toISOString(), name, where }).catch(() => {});
+      this.dispatchEvent(new CustomEvent('status', { detail: { published: { at: new Date(), name, where } } }));
     } catch (e) {
-      // Usually the file is open in Excel on this computer, which locks it.
-      this.publishError = e;
-      this.dispatchEvent(new CustomEvent('status', { detail: { publishError: e } }));
-      this.publishTimer = setTimeout(() => this.publish().catch(() => {}), PUBLISH_MIN_GAP_MS);
-      throw e;
+      const err = e.name === 'NotFoundError'
+        ? Object.assign(new Error(`${name} has been moved or deleted. Choose where to save it again under Team and publishing.`), { cause: e })
+        : e;
+      this.publishError = err;
+      this.dispatchEvent(new CustomEvent('status', { detail: { publishError: err, needsPermission: err instanceof NeedsPermission } }));
+      // Usually the file is open in Excel on this computer, which locks it:
+      // try again in a minute. A permission or a missing file waits for the person.
+      if (!(err instanceof NeedsPermission) && e.name !== 'NotFoundError') {
+        this.publishTimer = setTimeout(() => this.publish().catch(() => {}), PUBLISH_MIN_GAP_MS);
+      }
+      throw err;
     }
   }
 

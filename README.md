@@ -17,6 +17,11 @@ There are no accounts, no server and no subscription. Your fleet is kept on your
 2. Each planner syncs it to their computer: **Sync**, or **Add shortcut to My files**. Then right-click it in File Explorer and choose **Always keep on this device**.
 3. The first planner opens Fleet, chooses **Open a team folder**, picks the folder and starts the fleet. Everyone else opens the same folder.
 4. One planner is the **publisher**: their Fleet writes `Fleet-plan.xlsx` into the folder a short while after changes stop. Share only that file with viewers, as view only. Change the publisher, the file name and how many weeks it covers under **Team and publishing**.
+5. To save the spreadsheet somewhere else, the publisher chooses **Choose where to save it…** under Team and publishing. That can be a SharePoint library or Teams channel folder that viewers can open but not change, kept apart from the team folder. Fleet keeps that file up to date from then on.
+
+The chosen place is kept in the publisher's browser, on their computer only. If someone else becomes publisher, their Fleet saves to the team folder until they choose a place. After a browser restart, Edge or Chrome may ask for permission again: Fleet shows an **Allow** button at the top of the screen.
+
+In **This browser only** mode there is no team folder, so the spreadsheet is published only once you choose where to save it.
 
 The published spreadsheet holds the plan, today's postings, off-road bookings and items due. Private plan codes show as `*`, and vehicles marked restricted lose their registration and details.
 
