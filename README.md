@@ -23,6 +23,8 @@ The chosen place is kept in the publisher's browser, on their computer only. If 
 
 In **This browser only** mode there is no team folder, so the spreadsheet is published only once you choose where to save it.
 
+**How often it writes.** The publisher's Fleet updates the spreadsheet once changes have stopped for about a minute, and at most every 3 minutes; Sync and publish now does it at once. A publish that would change nothing in the spreadsheet is skipped, so the file is only rewritten when it says something new. Each rewrite restarts OneDrive's upload, so fewer of them reach SharePoint sooner. Viewers should open the file in Excel for the web in **Viewing** mode: a copy open for editing can hold up OneDrive's upload, and an open copy never redraws, so reopen it to see a new version.
+
 **Sync and publish now** asks again for permission to write a file you chose, if the browser has forgotten it, then says which file it wrote, where and when. While a publisher has chosen their own place to save the spreadsheet, the copy in the team folder is not updated from their computer.
 
 **Backup publishers.** Add one or more under Team and publishing. If the publisher's Fleet is closed, the first backup's Fleet publishes once a change has waited 10 minutes for the spreadsheet (the second backup's after 20, and so on), so two computers never write it at once. Any publisher or backup can press **Sync and publish now**: it reads everyone's latest changes, merges them, then updates the spreadsheet.

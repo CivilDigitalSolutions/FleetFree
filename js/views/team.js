@@ -79,6 +79,7 @@ export async function render(root, params, session) {
               <p class="small muted span2">The spreadsheet always shows this week (Monday to Sunday), plus that many whole weeks before it and after it. Viewers see the plan from <strong data-span>${span(s.publishWeeksBack, s.publishWeeksAhead)}</strong>. The dates move on by themselves each Monday.</p>
             </fieldset>
             <p class="span2 small muted">Choose a publisher whose computer is on most days. Only one computer writes the file at a time, so OneDrive never has two versions to choose between. The publisher's Fleet also keeps a snapshot that stops change files growing.</p>
+            <p class="span2 small muted">The publisher's Fleet updates the spreadsheet once changes have stopped for about a minute, and at most every 3 minutes; <strong>Sync and publish now</strong> does it straight away. If nothing in it has changed, the file is left alone. Fewer rewrites let OneDrive upload each one to SharePoint sooner. Viewers see a new version when they reopen the file: open it in Excel for the web in <strong>Viewing</strong> mode, because a copy open for editing can hold up OneDrive's upload.</p>
             <div class="span2 row-btns">
               <button class="btn btn-primary" type="submit">Save</button>
               ${session.canPublish ? html`<button class="btn" type="button" data-act="publish" title="Read everyone's latest changes, merge them, then update the spreadsheet">Sync and publish now</button>` : ''}
@@ -181,7 +182,9 @@ export async function render(root, params, session) {
         const where = info.where === 'chosen'
           ? 'in the place you chose on this computer'
           : 'in the team folder';
-        toast(`Published ${info.name} ${where} at ${new Date(info.fileAt || Date.now()).toTimeString().slice(0, 8)} (${Math.max(1, Math.round(info.bytes / 1024))} KB), with everyone's latest changes.`, 'success', 8000);
+        const time = new Date(info.fileAt || Date.now()).toTimeString().slice(0, 8);
+        if (info.skipped) toast(`${info.name} is already up to date: nothing has changed since it was published at ${time}, so it was not rewritten.`, 'info', 8000);
+        else toast(`Published ${info.name} ${where} at ${time} (${Math.max(1, Math.round(info.bytes / 1024))} KB), with everyone's latest changes.`, 'success', 8000);
       } else if (act === 'choose-location') {
         const chosen = await session.chooseSaveLocation();
         if (chosen) toast(`Saved ${chosen.name}. Fleet will keep it up to date.`, 'success', 5000);

@@ -27,8 +27,11 @@ import { today } from './core/dates.js';
 import { setService, emitApiEvent } from './api.js';
 
 const POLL_MS = 5000;
-const PUBLISH_QUIET_MS = 15_000;
-const PUBLISH_MIN_GAP_MS = 60_000;
+// Automatic publishing waits for changes to stop, then writes at most every
+// few minutes. Each rewrite makes OneDrive start its upload again, so fewer
+// writes reach SharePoint sooner. "Sync and publish now" does not wait.
+export const PUBLISH_QUIET_MS = 45_000;
+export const PUBLISH_MIN_GAP_MS = 3 * 60_000;
 // A backup publisher steps in when the spreadsheet is this far behind the
 // latest change: the publisher's own Fleet would have published long before,
 // so it is most likely closed. The second backup waits twice as long, and so
@@ -179,7 +182,7 @@ export class Session extends EventTarget {
     const target = { handle, name: handle.name, chosenAt: new Date().toISOString() };
     await idbSet(this.targetKey, target);
     this.target = target;
-    if (this.isPublisher) await this.publish();
+    if (this.isPublisher) await this.publish({ force: true });
     return target;
   }
 
@@ -273,6 +276,17 @@ export class Session extends EventTarget {
     this.publishTimer = setTimeout(() => this.publish().catch(() => {}), wait);
   }
 
+  /**
+   * A fingerprint of what the workbook says, leaving out when it was
+   * published, so a publish that would change nothing can be skipped.
+   */
+  async contentKey() {
+    const { sheets } = publishedSheets(this.store.state, { today: today(), by: '', at: new Date(0) });
+    const bytes = new TextEncoder().encode(JSON.stringify(sheets));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(hash.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
   /** The read-only workbook, as bytes. */
   async workbook() {
     const { sheets } = publishedSheets(this.store.state, { today: today(), by: this.store.me.name });
@@ -280,7 +294,7 @@ export class Session extends EventTarget {
   }
 
   /** Write the read-only workbook into the team folder (the publisher only). */
-  async publish() {
+  async publish({ force = false } = {}) {
     await this.targetReady;
     if (!this.isPublisher && !this.isBackupPublisher) throw new Error('Only a publisher writes the shared spreadsheet');
     if (!this.canPublish) throw new Error('Choose where to save the spreadsheet first');
@@ -290,6 +304,15 @@ export class Session extends EventTarget {
     try {
       await this.store.flush();
       const before = await this.publishedModified();
+      const where = target ? 'chosen' : 'folder';
+      // Nothing new to say, and nobody has written the file since: leave it be.
+      const key = await this.contentKey();
+      const last = await this.lastPublishedInfo();
+      if (!force && last?.key === key && last.name === name && last.where === where
+        && before != null && last.fileAt != null && Math.abs(before - last.fileAt) < 2000) {
+        this.publishError = null;
+        return { ...last, skipped: true };
+      }
       const bytes = await this.workbook();
       if (target) {
         // The browser keeps the permission while Fleet is open; after a
@@ -314,8 +337,7 @@ export class Session extends EventTarget {
       }
       this.lastPublished = fileAt || Date.now();
       this.publishError = null;
-      const where = target ? 'chosen' : 'folder';
-      const info = { at: new Date().toISOString(), name, where, fileAt, bytes: bytes.length };
+      const info = { at: new Date().toISOString(), name, where, fileAt, bytes: bytes.length, key };
       await idbSet(`published:${this.backend.key}`, info).catch(() => {});
       this.dispatchEvent(new CustomEvent('status', { detail: { published: { ...info, at: new Date() } } }));
       return info;
