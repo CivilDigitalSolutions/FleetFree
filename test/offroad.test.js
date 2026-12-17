@@ -22,50 +22,61 @@ async function setUp() {
 
 const plan = async (p) => (await p.get('/plan?from=2027-01-04&to=2027-01-06')).allocations.map((a) => a[2]);
 
-test('a booking goes from request to the plan and back, and nobody signs off their own', async () => {
+test('marking a vehicle off the road puts it straight on the plan, and back on the road restores it', async () => {
   const { ann, bob, vehicleId } = await setUp();
+  const preview = await ann.get(`/offroad/preview?vehicleId=${vehicleId}&reasonCode=SVC&start=2027-01-04&end=2027-01-06`);
+  assert.equal(preview.allocatedDays, 2); // the spare day costs nothing
+  assert.equal(preview.coverWarnings, 2, 'North needs 1 and V1 is its only vehicle');
+
   const { request } = await ann.post('/offroad', { vehicleId, reasonCode: 'SVC', start: '2027-01-04', end: '2027-01-06', note: 'Annual' });
-  assert.equal(request.status, 'pending');
-  assert.equal(request.days, 2); // the spare day costs nothing
-  assert.equal(request.actions.approve, false);
-  await assert.rejects(ann.post(`/offroad/${request.id}/approve`), /nobody signs off their own/);
+  assert.equal(request.status, 'applied');
+  assert.equal(request.statusLabel, 'Off the road');
+  assert.deepEqual(request.actions, { apply: false, withdraw: false, remove: true });
+  assert.deepEqual(await plan(ann), ['SVC', 'SP-SVC', 'SVC']);
 
   await ann.sync();
   await bob.sync();
-  const decide = await bob.get('/offroad?scope=decide');
-  assert.deepEqual(decide.map((r) => r.id), [request.id]);
-  assert.equal(decide[0].createdByName, 'Ann');
-  await assert.rejects(bob.post(`/offroad/${request.id}/reject`), /Give a reason/);
-  await bob.post(`/offroad/${request.id}/approve`);
-  await bob.post(`/offroad/${request.id}/apply`);
   assert.deepEqual(await plan(bob), ['SVC', 'SP-SVC', 'SVC']);
+  assert.deepEqual((await bob.get('/offroad?scope=current')).map((r) => r.id), [request.id]);
 
-  const detail = await bob.get(`/offroad/${request.id}`);
-  assert.deepEqual(detail.events.map((e) => [e.userName, e.action]), [['Ann', 'requested'], ['Bob', 'approve'], ['Bob', 'apply']]);
-
-  // A planner changes one day by hand; removing the booking leaves that day alone.
-  await bob.put('/allocations', { changes: [{ vehicleId, date: '2027-01-06', code: 'T2' }] });
-  await bob.post(`/offroad/${request.id}/remove`);
-  assert.deepEqual(await plan(bob), ['T1', 'SP', 'T2']);
-  assert.equal((await bob.get(`/offroad/${request.id}`)).request.status, 'cancelled');
-
-  await bob.sync();
-  await ann.sync();
+  // A planner changes one day by hand; back on the road leaves that day alone.
+  // The person who marked it can do this too: there is no approval.
+  await ann.put('/allocations', { changes: [{ vehicleId, date: '2027-01-06', code: 'T2' }] });
+  await ann.post(`/offroad/${request.id}/remove`);
   assert.deepEqual(await plan(ann), ['T1', 'SP', 'T2']);
+  const detail = await ann.get(`/offroad/${request.id}`);
+  assert.equal(detail.request.statusLabel, 'Back on the road');
+  assert.deepEqual(detail.events.map((e) => [e.userName, e.action]), [['Ann', 'marked'], ['Ann', 'remove']]);
+  await assert.rejects(ann.post(`/offroad/${request.id}/remove`), /already back on the road/);
+  assert.deepEqual(await ann.get('/offroad?scope=current'), []);
+
+  await ann.sync();
+  await bob.sync();
+  assert.deepEqual(await plan(bob), ['T1', 'SP', 'T2']);
 });
 
-test('routine work in a lockdown waits; safety work does not', async () => {
-  const { ann, bob, vehicleId } = await setUp();
+test('routine work in a lockdown is flagged, not held up', async () => {
+  const { ann, vehicleId } = await setUp();
   await ann.post('/lockdowns', { name: 'New Year cover', start: '2027-01-01', end: '2027-01-10' });
-  const routine = (await ann.post('/offroad', { vehicleId, reasonCode: 'SVC', start: '2027-01-04', end: '2027-01-04' })).request;
-  assert.equal(routine.lockdowns.length, 1);
-  // Everyone in a free Fleet can stand in for a planner supervisor.
-  await ann.sync();
-  await bob.sync();
-  await bob.post(`/offroad/${routine.id}/approve`);
-  const r = (await bob.get(`/offroad/${routine.id}`)).request;
-  assert.equal(r.actions.apply, true);
-  assert.equal(r.actions.needsSupervisor, false);
+  const p = await ann.get(`/offroad/preview?vehicleId=${vehicleId}&reasonCode=SVC&start=2027-01-04&end=2027-01-04`);
+  assert.deepEqual(p.lockdowns, ['New Year cover']);
+  const { request } = await ann.post('/offroad', { vehicleId, reasonCode: 'SVC', start: '2027-01-04', end: '2027-01-04' });
+  assert.equal(request.status, 'applied');
+  assert.equal(request.lockdowns.length, 1);
+});
+
+test('a booking left waiting by an earlier version can still go on the plan or be cancelled', async () => {
+  const { ann, vehicleId } = await setUp();
+  const rid = ann.store.newId();
+  ann.store.commit('test', [['offroad', rid, {
+    id: rid, vehicleId, reasonCode: 'MOT', start: '2027-01-04', end: '2027-01-04', days: 1, status: 'pending',
+    createdAt: new Date().toISOString(), createdBy: 'bob-bbbb',
+  }]]);
+  const [old] = await ann.get('/offroad?scope=current');
+  assert.equal(old.statusLabel, 'Not on the plan yet');
+  assert.deepEqual(old.actions, { apply: true, withdraw: true, remove: false });
+  await ann.post(`/offroad/${rid}/apply`);
+  assert.equal((await plan(ann))[0], 'MOT');
 });
 
 test('bookings are checked like the server checked them', async () => {

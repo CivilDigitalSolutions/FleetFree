@@ -29,6 +29,12 @@ In **This browser only** mode there is no team folder, so the spreadsheet is pub
 
 **Which weeks it shows.** The spreadsheet always shows this week, Monday to Sunday, plus the number of whole weeks before and after that you choose. Team and publishing shows the dates that covers today, and they move on by themselves each Monday.
 
+## Off the road
+
+Anyone in the team marks a vehicle off the road: **Off road → Mark a vehicle off the road**, or **Mark off the road** from a vehicle on the plan. Choose the vehicle, the reason and the days. Before you confirm, Fleet says how many planned days it takes, whether the team drops below its minimum, and whether it overlaps another booking or routine work falls in a lockdown. It goes onto the plan straight away; there is no approval.
+
+When the vehicle is back, open the booking and press **Back on the road**. The plan gets back what it had on those days, except any day someone has changed since. Every booking keeps a history of who marked it and who put it back. The badge on Off road counts the vehicles off the road today.
+
 ## Saving
 
 Every change is saved by itself: first in the browser at once, then to the team folder a second or so later. The dot in the header shows where your changes are:
@@ -104,7 +110,7 @@ Fleet team folder/
 
 - Fleet is built for a team of up to about 10 people editing, and a fleet of a few hundred vehicles.
 - There is no sign-in. Anyone with edit access to the folder can change anything, and every change records who made it. The folder's own permissions are the security.
-- Off-road bookings still need someone else to approve them: nobody signs off their own booking.
+- Off-road bookings need no approval. Anyone marks a vehicle off the road and it goes straight onto the plan; each booking's history shows who did what.
 
 ## Working on Fleet
 

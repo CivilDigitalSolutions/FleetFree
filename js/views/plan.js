@@ -688,7 +688,7 @@ export async function render(root) {
         ${veh.inServiceOn ? html`<dt>In service from</dt><dd>${fmtDate(veh.inServiceOn)}</dd>` : ''}
         ${veh.note ? html`<dt>Note</dt><dd>${veh.note}</dd>` : ''}
       </dl>`, {
-      actions: `<a class="btn" href="#/items/${id}">Tracked items</a><a class="btn btn-primary" href="#/offroad/new/${id}">Book off the road</a>`,
+      actions: `<a class="btn" href="#/items/${id}">Tracked items</a><a class="btn btn-primary" href="#/offroad/new/${id}">Mark off the road</a>`,
     });
     d.addEventListener('click', (e) => { if (e.target.closest('a')) d.close(); });
   }

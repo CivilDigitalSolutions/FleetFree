@@ -8,8 +8,8 @@
 //
 // There are no accounts. Everyone who can open the team folder can edit, and
 // the people who only need to look get the published spreadsheet instead.
-// Changes still carry the name of whoever made them, so the off-road rule that
-// nobody approves their own booking still holds.
+// Changes still carry the name of whoever made them, so every off-road booking
+// and plan change shows who did it.
 
 import { isValidIso, daysBetween, eachDate, addDays, today as localToday } from '../core/dates.js';
 import { assetStatus, unfitReasons } from '../core/assets-rules.js';
@@ -717,11 +717,6 @@ export function createService(store, { emit = () => {}, today = localToday } = {
 
   // ── Off-road bookings ────────────────────────────────────────────────────
 
-  const viewer = () => {
-    const u = me();
-    return { id: u.id, role: u.role, workshop: true, plannerSupervisor: true, teamIds: u.teamIds };
-  };
-
   const requestOut = (r) => {
     const v = findVehicle(S(), r.vehicleId);
     return {
@@ -752,10 +747,9 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     const from = rows.reduce((m, r) => (r.start < m ? r.start : m), rows[0].start);
     const to = rows.reduce((m, r) => (r.end > m ? r.end : m), rows[0].end);
     const lockdowns = lockdownsBetween(S(), from, to);
-    const v = viewer();
     return rows.map((r) => {
       const held = lockdownsFor(lockdowns, r.teamId, r.start, r.end);
-      return { ...r, statusLabel: STATUS_LABELS[r.status], reason: reasonFor(r.reasonCode), lockdowns: held, actions: offroadActions({ ...r, lockdowns: held }, v) };
+      return { ...r, statusLabel: STATUS_LABELS[r.status], reason: reasonFor(r.reasonCode), lockdowns: held, actions: offroadActions(r) };
     });
   };
 
@@ -793,12 +787,12 @@ export function createService(store, { emit = () => {}, today = localToday } = {
   };
 
   on('GET', '/offroad', ({ query }) => {
-    const scope = ['mine', 'decide', 'book', 'all'].includes(query.scope) ? query.scope : 'all';
+    const scope = ['current', 'mine', 'all'].includes(query.scope) ? query.scope : 'all';
     const status = query.status && STATUSES.includes(query.status) ? query.status : null;
     let rows = live(S(), 'offroad');
     if (scope === 'mine') rows = rows.filter((r) => r.createdBy === store.me.id);
-    if (scope === 'decide') rows = rows.filter((r) => r.status === 'pending');
-    if (scope === 'book') rows = rows.filter((r) => r.status === 'approved' || r.status === 'cancel_requested');
+    // Off the road now or later, and anything from an earlier version still to put on the plan.
+    if (scope === 'current') rows = rows.filter((r) => ACTIVE_STATUSES.includes(r.status) && r.end >= today());
     if (status) rows = rows.filter((r) => r.status === status);
     if (query.vehicleId) {
       const vid = id(query.vehicleId, 'vehicle');
@@ -806,11 +800,24 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     }
     if (query.from && isValidIso(query.from)) rows = rows.filter((r) => r.end >= query.from);
     if (query.to && isValidIso(query.to)) rows = rows.filter((r) => r.start <= query.to);
-    rows.sort((a, b) => b.start.localeCompare(a.start) || b.id - a.id);
-    const visible = withActions(rows.slice(0, 500).map(requestOut));
-    if (scope === 'decide') return visible.filter((r) => r.actions.approve);
-    if (scope === 'book') return visible.filter((r) => r.actions.apply || r.actions.needsSupervisor || r.actions.remove || r.actions.keep);
-    return visible;
+    if (scope === 'current') rows.sort((a, b) => a.start.localeCompare(b.start) || a.id - b.id);
+    else rows.sort((a, b) => b.start.localeCompare(a.start) || b.id - a.id);
+    return withActions(rows.slice(0, 500).map(requestOut));
+  });
+
+  // What marking a vehicle off the road would do, before it is done.
+  on('GET', '/offroad/preview', ({ query }) => {
+    const { vehicle, reason } = readBooking(query);
+    const { allocatedDays, coverWarnings, alreadyOffDays } = breakdownFor(vehicle, query.start, query.end);
+    const team = vehicle.teamId ? listTeams(S()).find((t) => t.id === vehicle.teamId) : null;
+    const lockdowns = lockdownsFor(lockdownsBetween(S(), query.start, query.end), vehicle.teamId, query.start, query.end);
+    return {
+      allocatedDays, coverWarnings, alreadyOffDays,
+      teamName: team?.name ?? null,
+      minAvailable: team?.minAvailable ?? null,
+      clashes: clashesWith(vehicle.id, query.start, query.end),
+      lockdowns: reason.urgency === 'routine' ? lockdowns.map((l) => l.name) : [],
+    };
   });
 
   on('GET', '/offroad/:id', ({ params }) => {
@@ -828,24 +835,50 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     return { request: r, days, allocatedDays, coverWarnings, alreadyOffDays, clashes: clashesWith(r.vehicleId, r.start, r.end, r.id), events };
   });
 
-  on('POST', '/offroad', ({ body: b = {} }) => {
+  // The plan changes that put a booking on the plan, and what they replace.
+  const planChanges = (vehicle, reasonCode, rid, start, end) => {
+    const { days, codes } = breakdownFor(vehicle, start, end);
+    if (!codes.has(reasonCode)) throw conflict(`The plan code ${reasonCode} no longer exists; add it again under Manage → Plan codes`);
+    const plan = offroadPlan(days, reasonCode, (x) => codes.has(x));
+    // [date, previous code, previous note, code written]: what removal restores.
+    const snapshot = plan.map(({ date, code: written }) => {
+      const prev = S().alloc.get(cellKey(vehicle.id, date));
+      return [date, prev?.code ?? null, prev?.note ?? null, written];
+    });
+    const changes = plan.map((cell) => ['alloc', cellKey(vehicle.id, cell.date), { code: cell.code, note: `Off road #${String(rid).slice(-6)}` }]);
+    return { changes, snapshot };
+  };
+
+  const readBooking = (b) => {
     const vehicle = findVehicle(S(), id(b.vehicleId, 'vehicle'));
     if (!vehicle || !vehicle.active) throw bad('Unknown vehicle');
     const err = validateRequestDates(b.start, b.end, isValidIso, daysBetween);
     if (err) throw bad(err);
     const reason = reasonFor(b.reasonCode);
     if (!reason) throw bad('Choose a reason');
+    notArchived(b.start);
+    return { vehicle, reason };
+  };
+
+  // Marking a vehicle off the road puts it straight on the plan: no approval.
+  on('POST', '/offroad', ({ body: b = {} }) => {
+    const { vehicle, reason } = readBooking(b);
     const { allocatedDays } = breakdownFor(vehicle, b.start, b.end);
     const clashes = clashesWith(vehicle.id, b.start, b.end);
     const rid = store.newId();
     const note = str(b.note, 500) || null;
-    commit('offroad.request', [
+    const now = new Date().toISOString();
+    const { changes, snapshot } = planChanges(vehicle, reason.code, rid, b.start, b.end);
+    commit('offroad.mark', [
+      ...changes,
       ['offroad', rid, {
         id: rid, vehicleId: vehicle.id, reasonCode: reason.code, start: b.start, end: b.end, days: allocatedDays,
-        note, status: 'pending', createdAt: new Date().toISOString(), createdBy: store.me.id,
+        note, status: 'applied', createdAt: now, createdBy: store.me.id,
+        appliedBy: store.me.id, appliedAt: now, appliedCode: reason.code, appliedSnapshot: snapshot,
       }],
-      eventChange(rid, 'requested', note),
+      eventChange(rid, 'marked', note),
     ]);
+    if (changes.length) emit({ type: 'plan', from: b.start, to: b.end });
     emit({ type: 'offroad' });
     const [request] = withActions([requestOut(getRequest(rid))]);
     return { request, clashes };
@@ -857,40 +890,20 @@ export function createService(store, { emit = () => {}, today = localToday } = {
     const raw = getRequest(id(params.id));
     if (!raw) throw notFound('No such booking');
     const [r] = withActions([requestOut(raw)]);
-    if (!r.actions[action]) {
-      if (action === 'apply' && r.actions.needsSupervisor) {
-        throw forbidden(`This falls in an operational lockdown (${r.lockdowns.map((l) => l.name).join(', ')}): routine work needs a planner supervisor to book it in`);
-      }
-      if (r.createdBy === store.me.id && ['approve', 'reject', 'decline', 'apply'].includes(action)) {
-        throw forbidden('Someone else in the team needs to do this: nobody signs off their own booking');
-      }
-      throw forbidden('You cannot do that to this booking now');
-    }
+    if (!r.actions[action]) throw conflict(action === 'remove' ? 'This vehicle is already back on the road' : 'That booking is already on the plan or cancelled');
     const note = str(body?.note, 500) || null;
-    if ((action === 'reject' || action === 'decline') && !note) throw bad('Give a reason, so whoever asked knows why');
-    const next = ACTION_RESULT[action];
     const now = new Date().toISOString();
     const changes = [];
     let planChanged = false;
 
-    if (action === 'approve' || action === 'reject' || action === 'decline') {
-      changes.push(['offroad', r.id, { status: next, decidedBy: store.me.id, decidedAt: now, decisionNote: note }]);
-    } else if (action === 'apply') {
+    if (action === 'apply') {
       const vehicle = findVehicle(S(), r.vehicleId);
-      const { days, codes } = breakdownFor(vehicle, r.start, r.end);
-      const code = r.reasonCode;
-      if (!codes.has(code)) throw conflict(`The plan code ${code} no longer exists; add it again under Manage → Plan codes`);
-      const plan = offroadPlan(days, code, (x) => codes.has(x));
-      // [date, previous code, previous note, code written]: what removal restores.
-      const snapshot = plan.map(({ date, code: written }) => {
-        const prev = S().alloc.get(cellKey(r.vehicleId, date));
-        return [date, prev?.code ?? null, prev?.note ?? null, written];
-      });
-      for (const cell of plan) {
-        changes.push(['alloc', cellKey(r.vehicleId, cell.date), { code: cell.code, note: `Off-road booking #${String(r.id).slice(-6)}` }]);
-      }
-      changes.push(['offroad', r.id, { status: 'applied', appliedBy: store.me.id, appliedAt: now, appliedCode: code, appliedSnapshot: snapshot }]);
-      planChanged = plan.length > 0;
+      if (!vehicle) throw bad('Unknown vehicle');
+      notArchived(r.start);
+      const plan = planChanges(vehicle, r.reasonCode, r.id, r.start, r.end);
+      changes.push(...plan.changes);
+      changes.push(['offroad', r.id, { status: 'applied', appliedBy: store.me.id, appliedAt: now, appliedCode: r.reasonCode, appliedSnapshot: plan.snapshot }]);
+      planChanged = plan.changes.length > 0;
     } else if (action === 'remove') {
       for (const [date, prevCode, prevNote, written] of raw.appliedSnapshot || []) {
         // Only days that still show this booking are restored: if a planner
@@ -899,9 +912,9 @@ export function createService(store, { emit = () => {}, today = localToday } = {
         changes.push(['alloc', cellKey(r.vehicleId, date), { code: prevCode ?? null, note: prevCode ? prevNote ?? null : null }]);
         planChanged = true;
       }
-      changes.push(['offroad', r.id, { status: 'cancelled' }]);
+      changes.push(['offroad', r.id, { status: 'cancelled', removedBy: store.me.id, removedAt: now }]);
     } else {
-      changes.push(['offroad', r.id, { status: next }]);
+      changes.push(['offroad', r.id, { status: ACTION_RESULT[action] }]);
     }
     changes.push(eventChange(r.id, action, note));
     commit(`offroad.${action}`, changes);

@@ -81,7 +81,7 @@ export async function render(root, params) {
           <div class="spacer"></div>
           <label class="check"><input type="checkbox" data-f="removed" ${showRemoved ? 'checked' : ''} /> Show items taken off</label>
           ${can ? html`<button class="btn btn-primary" data-act="add">Add an item</button>` : ''}
-          <a class="btn" href="#/offroad/new/${vehicleId}">Book off the road</a>
+          <a class="btn" href="#/offroad/new/${vehicleId}">Mark off the road</a>
         </div>
         ${items.length ? html`<div class="table-wrap"><table class="day-table">
           <thead><tr><th>Item</th><th>Position</th><th>Serial</th><th>Fitted</th><th>Last checked</th><th>Expires</th><th></th>${can ? html`<th></th>` : ''}</tr></thead>

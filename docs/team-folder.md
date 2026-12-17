@@ -79,4 +79,4 @@ If the file is open in Excel on the publisher's own computer, Windows locks it. 
 
 ## Why not edit one Excel file together?
 
-Excel co-authoring merges cell by cell, but it knows nothing about a fleet. It cannot keep two bookings off one vehicle, check that a team still has enough vehicles available, or stop anyone approving their own off-road request. With Fleet, each person's edits still pass through Fleet's own checks. The spreadsheet is only ever an output.
+Excel co-authoring merges cell by cell, but it knows nothing about a fleet. It cannot keep two bookings off one vehicle, check that a team still has enough vehicles available, or put the plan back as it was when a vehicle comes back on the road. With Fleet, each person's edits still pass through Fleet's own checks. The spreadsheet is only ever an output.

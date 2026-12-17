@@ -1,31 +1,30 @@
-// Ring-fencing vehicles out of service for servicing, MOT, repair and defects:
-// the counterpart of booking leave. Anyone in the team can ask for a vehicle
-// to come off the road; someone else approves it and books it onto the plan,
-// because nobody signs off their own booking. The in-browser API works out who
-// may do what (core/offroad-rules.js) and sends it with each booking as `actions`.
+// Taking vehicles off the road for servicing, MOT, repair and defects.
+// Anyone in the team marks a vehicle off the road and it goes straight onto the
+// plan; "Back on the road" takes it off again and puts back what the plan had.
+// There is no approval: Fleet is open to everyone in the team to edit.
 
 import { get, post, qs } from '../api.js';
-import { state, seesDetail, codeInfo, reasonLabel } from '../state.js';
-import { $, esc, html, raw, toast, dialog, formDialog, promptDialog, todayIso, fmtDate, contrast, plural } from '../util.js';
+import { state, codeInfo, reasonLabel } from '../state.js';
+import { $, esc, html, toast, dialog, formDialog, todayIso, fmtDate, contrast, plural, debounce } from '../util.js';
 
 const SCOPES = [
-  ['decide', 'To approve'],
-  ['book', 'To book in'],
-  ['mine', 'Asked by me'],
+  ['current', 'Off the road now and coming up'],
+  ['mine', 'Marked by me'],
   ['all', 'All'],
 ];
 
 const ACTIONS = [
-  ['approve', 'Approve', 'btn-primary'],
-  ['apply', 'Book onto the plan', 'btn-primary'],
-  ['keep', 'Keep booked', ''],
-  ['remove', 'Remove from the plan', 'btn-danger'],
-  ['reject', 'Do not approve', 'btn-danger'],
-  ['decline', 'Decline', 'btn-danger'],
-  ['requestCancel', 'Ask to cancel', ''],
-  ['withdraw', 'Withdraw', ''],
+  ['remove', 'Back on the road', 'btn-primary'],
+  // Bookings from earlier versions that were never put on the plan.
+  ['apply', 'Put on the plan', 'btn-primary'],
+  ['withdraw', 'Cancel it', ''],
 ];
-const NEEDS_REASON = new Set(['reject', 'decline']);
+
+const EVENT_WORD = {
+  marked: 'marked it off the road', remove: 'put it back on the road', apply: 'put it on the plan',
+  withdraw: 'cancelled it', requested: 'asked for it', approve: 'approved it', reject: 'did not approve it',
+  decline: 'declined it', requestCancel: 'asked to cancel it', keep: 'kept it booked',
+};
 
 const statusBadge = (r) => html`<span class="status status-${r.status}">${r.statusLabel}</span>`;
 const dates = (r) => (r.start === r.end ? fmtDate(r.start) : `${fmtDate(r.start, 'dm')} – ${fmtDate(r.end)}`);
@@ -39,15 +38,15 @@ export async function render(root, params) {
       <div class="toolbar">
         <nav class="subtabs" aria-label="Bookings">${SCOPES.map(([k, l]) => html`<a href="#/offroad/${k}" data-scope="${k}">${l}<span class="count" hidden></span></a>`)}</nav>
         <div class="spacer"></div>
-        <button class="btn btn-primary" data-act="new">Book a vehicle off the road</button>
+        <button class="btn btn-primary" data-act="new">Mark a vehicle off the road</button>
       </div>
       <div class="req-list"></div>
     </section>`;
   const list = $('.req-list', root);
 
   async function refreshCounts() {
-    const [decide, book] = await Promise.all([get('/offroad?scope=decide'), get('/offroad?scope=book')]).catch(() => [[], []]);
-    counts = { decide: decide.length, book: book.filter((r) => r.actions.apply || r.actions.remove || r.actions.keep).length };
+    const current = await get('/offroad?scope=current').catch(() => []);
+    counts = { current: current.length };
     for (const [k] of SCOPES) {
       const el = $(`[data-scope=${k}] .count`, root);
       el.hidden = !counts[k];
@@ -62,9 +61,8 @@ export async function render(root, params) {
       const rows = await get(`/offroad${qs({ scope })}`);
       if (!rows.length) {
         list.innerHTML = html`<div class="empty">${{
-          decide: 'Nothing waiting for your approval.',
-          book: 'Nothing approved and waiting to be booked in.',
-          mine: 'You have not asked for any vehicle to come off the road.',
+          current: 'No vehicles are off the road now or coming up.',
+          mine: 'You have not marked any vehicle off the road.',
           all: 'No off-road bookings yet.',
         }[scope]}</div>`;
         return;
@@ -74,8 +72,7 @@ export async function render(root, params) {
           <div class="req-top"><strong>${r.fleetNumber}</strong> ${statusBadge(r)}</div>
           <div class="req-main">${r.reason?.label || r.reasonCode}${r.reason?.urgency !== 'routine' ? html` <span class="badge badge-error">${r.reason?.urgency}</span>` : ''}</div>
           <div class="req-dates">${dates(r)} · ${plural(r.days, 'day')} off the plan</div>
-          <div class="muted small">Asked by ${r.createdByName || 'someone'} on ${fmtDate(String(r.createdAt).slice(0, 10), 'dm')}${r.lockdowns.length ? html` · <span class="lock-name">In lockdown: ${r.lockdowns.map((l) => l.name).join(', ')}</span>` : ''}</div>
-          ${r.actions.needsSupervisor ? html`<div class="warn small">Routine work in a lockdown: a planner supervisor needs to book this in.</div>` : ''}
+          <div class="muted small">Marked by ${r.createdByName || 'someone'} on ${fmtDate(String(r.createdAt).slice(0, 10), 'dm')}${r.lockdowns.length ? html` · <span class="lock-name">In lockdown: ${r.lockdowns.map((l) => l.name).join(', ')}</span>` : ''}</div>
         </button>`)}`;
     } catch (e) {
       list.innerHTML = html`<div class="empty">${e.message}</div>`;
@@ -99,17 +96,16 @@ export async function render(root, params) {
     const d = dialog(`${r.fleetNumber}: ${r.reason?.label || r.reasonCode}`, html`
       <p>${statusBadge(r)} ${dates(r)}</p>
       ${r.note ? html`<p class="req-note">${r.note}</p>` : ''}
-      ${r.decisionNote ? html`<p class="req-note"><strong>Decision:</strong> ${r.decisionNote}</p>` : ''}
+      ${r.decisionNote ? html`<p class="req-note"><strong>Note from an earlier version:</strong> ${r.decisionNote}</p>` : ''}
       <ul class="stats">
         <li class="stat"><b>${detail.allocatedDays}</b><small>days the team loses the vehicle</small></li>
         <li class="stat"><b>${detail.alreadyOffDays}</b><small>days already off the road</small></li>
         <li class="stat${detail.coverWarnings ? ' warn' : ''}"><b>${detail.coverWarnings}</b><small>days below the team's minimum</small></li>
       </ul>
       ${detail.clashes.length ? html`<div class="warn-box">Overlaps ${plural(detail.clashes.length, 'other booking')} for this vehicle: ${detail.clashes.map((c) => html`${reasonLabel(c.reasonCode)} ${fmtDate(c.start, 'dm')}–${fmtDate(c.end, 'dm')} `)}</div>` : ''}
-      ${r.lockdowns.length ? html`<div class="lock-box">In an operational lockdown: ${r.lockdowns.map((l) => l.name).join(', ')}.${r.reason?.urgency === 'routine' ? ' Routine work: check the team can spare the vehicle before booking it in.' : ' Safety and statutory work is not held up by a lockdown.'}</div>` : ''}
-      ${r.actions.needsSupervisor ? html`<p class="warn">Only a planner supervisor or an administrator can book this in while the lockdown lasts.</p>` : ''}
+      ${r.lockdowns.length ? html`<div class="lock-box">In an operational lockdown: ${r.lockdowns.map((l) => l.name).join(', ')}.${r.reason?.urgency === 'routine' ? ' Routine work: make sure the team can spare the vehicle.' : ' Safety and statutory work goes ahead in a lockdown.'}</div>` : ''}
       <div class="table-wrap"><table class="day-table">
-        <thead><tr><th>Day</th><th>Plan now</th><th>Team available after</th></tr></thead>
+        <thead><tr><th>Day</th><th>Plan</th><th>Team available</th></tr></thead>
         <tbody>${detail.days.map((x) => {
           const info = x.code ? codeInfo(x.code) : null;
           return html`<tr class="${x.allocated ? '' : 'muted'}">
@@ -119,24 +115,20 @@ export async function render(root, params) {
         })}</tbody>
       </table></div>
       <h3>History</h3>
-      <ol class="history">${detail.events.map((ev) => html`<li><strong>${ev.userName || 'Someone'}</strong> ${ev.action.replace(/([A-Z])/g, ' $1').toLowerCase()} · ${new Date(ev.at).toLocaleString()}${ev.note ? html`<br><span class="muted">${ev.note}</span>` : ''}</li>`)}</ol>`, {
+      <ol class="history">${detail.events.map((ev) => html`<li><strong>${ev.userName || 'Someone'}</strong> ${EVENT_WORD[ev.action] || ev.action.replace(/([A-Z])/g, ' $1').toLowerCase()} · ${new Date(ev.at).toLocaleString()}${ev.note ? html`<br><span class="muted">${ev.note}</span>` : ''}</li>`)}</ol>`, {
       wide: true,
       actions: acts.map(([k, label, cls]) => `<button type="button" class="btn ${cls}" data-action="${k}">${esc(label)}</button>`).join(''),
     });
     d.addEventListener('click', async (e) => {
       const action = e.target.closest('[data-action]')?.dataset.action;
       if (!action) return;
-      let note = null;
-      if (NEEDS_REASON.has(action)) {
-        note = await promptDialog('Give a reason', 'So whoever asked knows why', { required: true, okLabel: 'Send' });
-        if (note == null) return;
-      }
       try {
-        await post(`/offroad/${id}/${action}`, note ? { note } : {});
+        await post(`/offroad/${id}/${action}`, {});
         toast({
-          approve: 'Approved', apply: 'Booked onto the plan', keep: 'Kept on the plan', remove: 'Removed from the plan',
-          reject: 'Not approved', decline: 'Declined', requestCancel: 'Cancellation asked for', withdraw: 'Withdrawn',
-        }[action], 'success');
+          apply: `${r.fleetNumber} is off the road on the plan`,
+          remove: `${r.fleetNumber} is back on the road: the plan has what it had before, except days changed since`,
+          withdraw: 'Cancelled',
+        }[action], 'success', 5000);
         d.close();
         load();
         refreshCounts();
@@ -144,15 +136,14 @@ export async function render(root, params) {
     });
   }
 
-  // ---- ask for a vehicle to come off the road ----
+  // ---- mark a vehicle off the road: straight onto the plan ----
   async function newRequest(vehicleId = null) {
     let vehicles;
     try { vehicles = await get('/vehicles'); } catch (e) { return toast(e.message, 'error'); }
-    const mine = new Set(state.user.teamIds);
-    const bookable = vehicles.filter((v) => v.active && (seesDetail() || (!v.restricted && mine.has(v.teamId))));
-    if (!bookable.length) return toast('There are no vehicles you can book off the road. You can book vehicles in your own team.', 'warn', 6000);
+    const bookable = vehicles.filter((v) => v.active);
+    if (!bookable.length) return toast('Add a vehicle first, under Manage → Vehicles.', 'warn', 6000);
     const today = todayIso();
-    formDialog('Book a vehicle off the road', html`
+    const d = formDialog('Mark a vehicle off the road', html`
       <div class="form-grid">
         <label class="span2">Vehicle<select name="vehicleId" required>
           <option value="">Choose…</option>
@@ -164,19 +155,44 @@ export async function render(root, params) {
         </select></label>
         <label>First day<input type="date" name="start" required value="${today}" /></label>
         <label>Last day<input type="date" name="end" required value="${today}" /></label>
-        <label class="span2">Note<textarea name="note" rows="3" maxlength="500" placeholder="What is wrong, where it is going, who to contact"></textarea></label>
-        <p class="span2 small muted">${raw('Safety work (a defect, a recall, a collision) and MOTs go ahead in an operational lockdown; routine work is flagged so whoever books it in can check it can be spared.')}</p>
-      </div>`, async (f) => {
+        <label class="span2">Note<textarea name="note" rows="2" maxlength="500" placeholder="What is wrong, where it is going, who to contact"></textarea></label>
+        <div class="span2 offroad-preview small muted" aria-live="polite">Choose a vehicle, a reason and the days to see what it means for the plan.</div>
+      </div>
+      <p class="small muted">It goes on the plan straight away. "Back on the road" takes it off again and puts back what the plan had.</p>`, async (f) => {
       if (f.end < f.start) throw new Error('The last day must be on or after the first day');
       const res = await post('/offroad', { ...f, vehicleId: Number(f.vehicleId) });
-      toast(res.clashes?.length
-        ? `Asked for. Note: it overlaps ${plural(res.clashes.length, 'other booking')} for this vehicle.`
-        : 'Asked for. Someone else in the team needs to approve it.', res.clashes?.length ? 'warn' : 'success', 6000);
-      scope = 'mine';
-      history.replaceState(null, '', '#/offroad/mine');
+      const r = res.request;
+      toast(`${r.fleetNumber} is off the road on the plan, ${fmtDate(r.start, 'dm')}${r.end !== r.start ? `–${fmtDate(r.end, 'dm')}` : ''}${res.clashes?.length ? `. It overlaps ${plural(res.clashes.length, 'other booking')}.` : ''}`, res.clashes?.length ? 'warn' : 'success', 6000);
+      scope = 'current';
+      history.replaceState(null, '', '#/offroad/current');
       load();
       refreshCounts();
-    }, { okLabel: 'Ask' });
+    }, { okLabel: 'Mark off the road' });
+
+    // What it means for the plan, as the form is filled in.
+    const box = $('.offroad-preview', d);
+    const form = d.querySelector('form');
+    const preview = debounce(async () => {
+      const f = Object.fromEntries(new FormData(form));
+      if (!f.vehicleId || !f.reasonCode || !f.start || !f.end) return;
+      if (f.end < f.start) { box.className = 'span2 offroad-preview small warn'; box.textContent = 'The last day must be on or after the first day.'; return; }
+      try {
+        const p = await get(`/offroad/preview${qs({ vehicleId: f.vehicleId, reasonCode: f.reasonCode, start: f.start, end: f.end })}`);
+        const bits = [`Takes the vehicle off ${plural(p.allocatedDays, 'planned day')}.`];
+        if (p.alreadyOffDays) bits.push(`${plural(p.alreadyOffDays, 'day')} already off the road.`);
+        if (p.coverWarnings) bits.push(`${p.teamName || 'The team'} drops below its minimum of ${p.minAvailable} on ${plural(p.coverWarnings, 'day')}.`);
+        if (p.clashes.length) bits.push(`Overlaps ${plural(p.clashes.length, 'other booking')} for this vehicle.`);
+        if (p.lockdowns.length) bits.push(`Routine work in a lockdown (${p.lockdowns.join(', ')}): make sure the team can spare it.`);
+        box.className = `span2 offroad-preview small ${p.coverWarnings || p.clashes.length || p.lockdowns.length ? 'warn' : 'muted'}`;
+        box.textContent = bits.join(' ');
+      } catch (ex) {
+        box.className = 'span2 offroad-preview small warn';
+        box.textContent = ex.message;
+      }
+    }, 250);
+    form.addEventListener('input', preview);
+    form.addEventListener('change', preview);
+    preview();
   }
 
   const onChanged = (e) => {
@@ -189,11 +205,11 @@ export async function render(root, params) {
 
   await refreshCounts();
   if (params[0] === 'new') {
-    scope = 'mine';
-    history.replaceState(null, '', '#/offroad/mine');
+    scope = 'current';
+    history.replaceState(null, '', '#/offroad/current');
     newRequest(Number(params[1]) || null);
   } else {
-    scope = SCOPES.some(([k]) => k === params[0]) ? params[0] : counts.decide ? 'decide' : counts.book ? 'book' : 'mine';
+    scope = SCOPES.some(([k]) => k === params[0]) ? params[0] : 'current';
   }
   await load();
   return () => removeEventListener('fleet:changed', onChanged);

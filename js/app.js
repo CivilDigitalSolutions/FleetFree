@@ -133,15 +133,17 @@ function renderShell() {
   offInstall = onInstallChange(showInstallItem);
 }
 
-// ---- The off-road badge: bookings waiting for someone to act ----
+// ---- The off-road badge: vehicles off the road today ----
 async function updateBadges() {
   try {
-    const [decide, book] = await Promise.all([get('/offroad?scope=decide'), get('/offroad?scope=book')]);
-    const n = decide.length + book.filter((r) => r.actions.apply || r.actions.remove || r.actions.keep).length;
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const current = await get('/offroad?scope=current');
+    const n = new Set(current.filter((r) => r.actions.remove && r.start <= today).map((r) => r.vehicleId)).size;
     $$('[data-nav=offroad] .nav-count').forEach((el) => {
       el.hidden = !n;
       el.textContent = n || '';
-      el.title = `${n} off-road booking${n === 1 ? '' : 's'} waiting for action`;
+      el.title = `${n} vehicle${n === 1 ? '' : 's'} off the road today`;
     });
   } catch { /* the badge just stays as it was */ }
 }

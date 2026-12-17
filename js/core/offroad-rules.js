@@ -1,27 +1,31 @@
-// Ring-fencing a vehicle out of service: the workflow that corresponds to
-// booking leave for a member of staff.
+// Taking a vehicle off the road for servicing, MOT, repair and defects.
 //
-//   pending ──(approved by the owning team)──▶ approved ──(workshop applies)──▶ applied
-//      │                                         │                                │
-//      ├─(rejected)─▶ rejected                   ├─(declined)─▶ rejected          ├─(cancellation asked for)─▶ cancel_requested
-//      └─(withdrawn)─▶ cancelled                 └─(withdrawn)─▶ cancelled        │   ├─(removed)─▶ cancelled
-//                                                                                 └───┴─(kept)────▶ applied
+// Fleet is open to everyone in the team, so there is no approval: marking a
+// vehicle off the road puts it on the plan straight away.
 //
-// Applying writes the off-road code onto the plan and keeps a snapshot of the
-// allocations it replaced, so removing the booking later puts them back.
+//   applied (off the road) ──(back on the road)──▶ cancelled
+//
+// Putting it on the plan keeps a snapshot of the days it replaced, so taking
+// it off again puts them back (only the days nobody has changed since).
+//
+// Bookings made by earlier versions may still be 'pending' or 'approved' (not
+// yet on the plan) or 'cancel_requested' (on the plan). They can be put on the
+// plan or cancelled; nothing new is made in those states.
 
 import { OFFROAD_REASONS } from './defaults.js';
 
 export const STATUSES = ['pending', 'approved', 'applied', 'cancel_requested', 'rejected', 'cancelled'];
 export const ACTIVE_STATUSES = ['pending', 'approved', 'applied', 'cancel_requested'];
 export const STATUS_LABELS = {
-  pending: 'Awaiting approval',
-  approved: 'Approved - to be booked in',
-  applied: 'Booked off the road',
-  cancel_requested: 'Cancellation requested',
+  pending: 'Not on the plan yet',
+  approved: 'Not on the plan yet',
+  applied: 'Off the road',
+  cancel_requested: 'Off the road',
   rejected: 'Not approved',
-  cancelled: 'Cancelled',
+  cancelled: 'Back on the road',
 };
+/** On the plan now. */
+export const ON_PLAN = ['applied', 'cancel_requested'];
 
 // A vehicle can be ring-fenced for longer than a person takes leave: a bodyshop
 // repair or a recall can run for months.
@@ -31,9 +35,8 @@ const REASON = new Map(OFFROAD_REASONS.map((r) => [r.code, r]));
 export const reasonFor = (code) => REASON.get(String(code || '').toUpperCase()) || null;
 
 /**
- * Safety and statutory work is never held up by an operational lockdown: a
- * vehicle with a defect comes off the road whatever is happening that week, and
- * an MOT cannot be deferred by choice. Only routine work waits for sign-off.
+ * Safety and statutory work goes ahead in an operational lockdown; routine
+ * work in one is flagged so whoever marks it can check the vehicle is spared.
  */
 export const heldByLockdown = (reasonCode) => reasonFor(reasonCode)?.urgency === 'routine';
 
@@ -44,58 +47,22 @@ export function lockdownsFor(lockdowns, teamId, start, end) {
   );
 }
 
-/** Routine work inside a lockdown needs someone who supervises the planners. */
-export const canBookInLockdown = (viewer) => viewer.role === 'admin' || !!viewer.plannerSupervisor;
-
-/**
- * What the viewer may do with a request.
- *
- * req:    { vehicleId, teamId, reasonCode, status, createdBy, lockdowns: [] }
- * viewer: { id, role, workshop, plannerSupervisor, teamIds: [] }
- *
- * Roles: a team supervisor approves work on their own team's vehicles; workshop
- * staff and planners book approved work in; admins can stand in anywhere.
- */
-export function offroadActions(req, viewer) {
-  const isAdmin = viewer.role === 'admin';
-  const isRequester = viewer.id != null && req.createdBy === viewer.id;
-  const ownsVehicle = (viewer.teamIds || []).includes(req.teamId);
-  // Whoever decides on behalf of the team the vehicle belongs to.
-  const decides = isAdmin || (ownsVehicle && (viewer.role === 'supervisor' || viewer.role === 'planner'));
-  // Whoever books approved work onto the plan.
-  const books = isAdmin || !!viewer.workshop || viewer.role === 'planner';
-
+/** What can be done with a booking. Everyone can do everything. */
+export function offroadActions(req) {
   const s = req.status;
-  const locked = (req.lockdowns || []).length > 0 && heldByLockdown(req.reasonCode);
-  // Nobody signs off their own request, matching the rule that nobody approves
-  // their own leave.
-  const mayDecide = decides && !isRequester;
-
   return {
-    approve: s === 'pending' && mayDecide,
-    reject: s === 'pending' && mayDecide,
-    // In a lockdown, routine work waits for a planner supervisor.
-    apply: s === 'approved' && (locked ? canBookInLockdown(viewer) && !isRequester : books),
-    // Shown to workshop staff so they can see why the button is not there.
-    needsSupervisor: s === 'approved' && locked && !(canBookInLockdown(viewer) && !isRequester),
-    decline: s === 'approved' && books && !isRequester,
-    withdraw: isRequester && (s === 'pending' || s === 'approved'),
-    requestCancel: isRequester && s === 'applied',
-    remove: books && (s === 'applied' || s === 'cancel_requested'),
-    keep: books && s === 'cancel_requested',
+    // Bookings from earlier versions that never reached the plan.
+    apply: s === 'pending' || s === 'approved',
+    withdraw: s === 'pending' || s === 'approved',
+    remove: ON_PLAN.includes(s),
   };
 }
 
-/** The status a successful action moves the request to. */
+/** The status a successful action moves the booking to. */
 export const ACTION_RESULT = {
-  approve: 'approved',
-  reject: 'rejected',
   apply: 'applied',
-  decline: 'rejected',
   withdraw: 'cancelled',
-  requestCancel: 'cancel_requested',
   remove: 'cancelled',
-  keep: 'applied',
 };
 
 /**
