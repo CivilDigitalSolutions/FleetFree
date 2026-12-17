@@ -1,0 +1,74 @@
+# Fleet
+
+Free fleet planning that runs in your browser. Plan which vehicle goes where each day, book vehicles off the road for servicing and repairs, and keep track of the items each vehicle carries, such as extinguishers, tyres and first-aid kits.
+
+**Open it:** https://civildigitalsolutions.github.io/FleetFree/
+
+There are no accounts, no server and no subscription. Your fleet is kept on your own computer: in a folder you choose, such as a SharePoint or OneDrive folder your team shares, and in the browser's own storage. Fleet's page has a security policy (`connect-src 'none'`) that stops it from sending data anywhere, and the tests check that no code tries to.
+
+## How a team uses it
+
+| Who | What they do | What they need |
+| --- | --- | --- |
+| The fleet team (a handful of planners) | Open the same **team folder** in Fleet and edit the plan | Edit access to the folder, synced to their computer; Edge or Chrome |
+| Everyone else (any number) | Open **Fleet-plan.xlsx** from SharePoint, Teams or OneDrive | View-only access to that one file |
+
+1. Make a folder for Fleet in a SharePoint document library, or a OneDrive folder you share, and give the fleet team edit access.
+2. Each planner syncs it to their computer: **Sync**, or **Add shortcut to My files**. Then right-click it in File Explorer and choose **Always keep on this device**.
+3. The first planner opens Fleet, chooses **Open a team folder**, picks the folder and starts the fleet. Everyone else opens the same folder.
+4. One planner is the **publisher**: their Fleet writes `Fleet-plan.xlsx` into the folder a short while after changes stop. Share only that file with viewers, as view only. Change the publisher, the file name and how many weeks it covers under **Team and publishing**.
+
+The published spreadsheet holds the plan, today's postings, off-road bookings and items due. Private plan codes show as `*`, and vehicles marked restricted lose their registration and details.
+
+**Try it alone first** with **Try it in this browser only**. That fleet lives in this browser's storage. You can move it into a team folder later under Team and publishing.
+
+## How the team folder works
+
+Each person's changes go in their own file, `changes-<you>.json`, which only they write. Everyone's Fleet reads the others' files and merges them field by field. Because no two people ever write the same file, OneDrive never makes "conflict copies".
+
+```
+Fleet team folder/
+  fleet-team.json          which fleet this is
+  changes-ann-x7k2.json    Ann's changes
+  changes-bob-p9q4.json    Bob's changes
+  snapshot-….json          everything up to a point, written by the publisher
+  Fleet-plan.xlsx          the read-only copy for viewers
+```
+
+- Colleagues' changes appear when OneDrive syncs them, usually within a minute. Fleet checks the folder every few seconds while it is open, and when you come back to the tab.
+- If two people change the same thing within a couple of minutes, the later change wins, and both people are told. Either of them can put the other version back.
+- The publisher's Fleet also writes a snapshot now and then, so the change files stay small.
+- Your own changes are kept in the browser as well. If the folder cannot be written (say OneDrive has paused), nothing is lost: Fleet saves them when it can, and says so in a banner meanwhile.
+
+[docs/team-folder.md](docs/team-folder.md) goes into the details: merging, snapshots, and what happens when things go wrong.
+
+## Browsers
+
+- **Team folders:** Microsoft Edge or Google Chrome on Windows, macOS, Linux or ChromeOS. They use the File System Access API, which Firefox and Safari do not have.
+- **This browser only:** any modern browser.
+- Fleet works offline once it has been opened.
+
+## Backups
+
+**Download a backup** in the menu saves the whole fleet as one file. **Start from a backup** on the first screen makes a new team folder from it. SharePoint's own version history also keeps earlier copies of every file in the team folder.
+
+## Limits
+
+- Fleet is built for a team of up to about 10 people editing, and a fleet of a few hundred vehicles.
+- There is no sign-in. Anyone with edit access to the folder can change anything, and every change records who made it. The folder's own permissions are the security.
+- Off-road bookings still need someone else to approve them: nobody signs off their own booking.
+
+## Working on Fleet
+
+There is no build step. The site is the files in this repository.
+
+```
+npm test        # node 22 or later
+npm start       # http://localhost:8080
+```
+
+- `js/data/` holds the change log, merging, the team folder and the in-browser API.
+- `js/views/` holds the screens.
+- `js/sheets/` reads and writes Excel and CSV files, with no libraries.
+
+Pushing to `main` runs the tests and publishes to GitHub Pages (`.github/workflows/pages.yml`).

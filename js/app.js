@@ -1,0 +1,258 @@
+// The app shell: which fleet is open, the navigation, keeping in step with
+// the team, and telling people when something needs their attention. Each tab
+// is a view module loaded when first opened.
+
+import { get, saveFile } from './api.js';
+import { parseRoute, replaceRoute, onRoute, currentRoute } from './router.js';
+import { state, loadMeta } from './state.js';
+import { $, $$, html, toast, store as prefs, dialog, esc, fmtDate } from './util.js';
+import { renderStart } from './views/start.js';
+import { makeSnapshot } from './data/ops.js';
+
+const views = {
+  plan: () => import('./views/plan.js'),
+  day: () => import('./views/day.js'),
+  offroad: () => import('./views/offroad.js'),
+  items: () => import('./views/items.js'),
+  manage: () => import('./views/manage.js'),
+  sheets: () => import('./views/sheets.js'),
+  team: () => import('./views/team.js'),
+};
+
+let session = null;
+let onChanged = null;
+let cleanup = null;
+let routeToken = 0;
+
+async function route() {
+  const token = ++routeToken;
+  if (cleanup) {
+    try { cleanup(); } catch { /* a view's own tidy-up failing must not stop navigation */ }
+    cleanup = null;
+  }
+  if (!session) return;
+  const view = $('#view');
+  let { name, params } = parseRoute();
+  if (!views[name]) {
+    replaceRoute('#/plan');
+    ({ name, params } = parseRoute());
+  }
+  $$('[data-nav]').forEach((a) => {
+    const on = a.dataset.nav === name;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  document.body.dataset.view = name;
+  view.innerHTML = '<div class="loading" aria-busy="true">Loading…</div>';
+  try {
+    const mod = await views[name]();
+    if (token !== routeToken) return;
+    view.innerHTML = '';
+    cleanup = (await mod.render(view, params, session)) || null;
+  } catch (e) {
+    if (token !== routeToken) return;
+    console.error(e);
+    view.innerHTML = '';
+    view.append(Object.assign(document.createElement('div'), { className: 'empty', textContent: e.message }));
+  }
+}
+
+function renderShell() {
+  const u = state.user;
+  const nav = [
+    ['plan', 'Plan', '▦'],
+    ['day', 'Day', '☀'],
+    ['offroad', 'Off road', '⚑'],
+    ['items', 'Items', '✓'],
+    ['manage', 'Manage', '⚙'],
+  ];
+  const initials = u.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+  const where = session.backend.kind === 'folder' ? `Team folder: ${session.backend.label}` : 'Kept in this browser only';
+  $('#app').innerHTML = html`
+    <header class="topbar">
+      <a class="brand" href="#/plan" aria-label="Fleet home"><img src="icons/icon.svg" alt="" width="28" height="28" /><span>${state.meta.organisation.name}</span></a>
+      <nav class="tabs" aria-label="Main">
+        ${nav.map(([k, label]) => html`<a href="#/${k}" data-nav="${k}">${label}<span class="nav-count" hidden></span></a>`)}
+      </nav>
+      <div class="spacer"></div>
+      <span class="sync-state small muted" aria-live="polite"></span>
+      <details class="menu">
+        <summary class="btn btn-ghost" aria-label="Menu"><span class="avatar">${initials}</span></summary>
+        <div class="menu-pop">
+          <div class="menu-head"><strong>${u.name}</strong><small>${where}</small></div>
+          <a class="menu-item" href="#/team">Team and publishing</a>
+          <a class="menu-item" href="#/sheets">Spreadsheets: import and export</a>
+          <button class="menu-item" data-act="backup">Download a backup</button>
+          <button class="menu-item" data-act="switch">Open another fleet</button>
+          <button class="menu-item" data-act="theme">Switch light / dark</button>
+        </div>
+      </details>
+    </header>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <main id="view" tabindex="-1"></main>
+    <nav class="bottom-nav" aria-label="Main">
+      ${nav.map(([k, label, icon]) => html`<a href="#/${k}" data-nav="${k}"><span aria-hidden="true">${icon}</span>${label}<span class="nav-count" hidden></span></a>`)}
+    </nav>`;
+
+  const menu = $('.menu');
+  menu.addEventListener('click', (e) => {
+    if (e.target.closest('a.menu-item')) menu.open = false;
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    menu.open = false;
+    if (act === 'switch') switchFleet();
+    else if (act === 'backup') downloadBackup();
+    else if (act === 'theme') {
+      const cur = document.documentElement.dataset.theme
+        || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const next = cur === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      prefs.set('theme', next);
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (menu.open && !menu.contains(e.target)) menu.open = false;
+  });
+}
+
+// ---- The off-road badge: bookings waiting for someone to act ----
+async function updateBadges() {
+  try {
+    const [decide, book] = await Promise.all([get('/offroad?scope=decide'), get('/offroad?scope=book')]);
+    const n = decide.length + book.filter((r) => r.actions.apply || r.actions.remove || r.actions.keep).length;
+    $$('[data-nav=offroad] .nav-count').forEach((el) => {
+      el.hidden = !n;
+      el.textContent = n || '';
+      el.title = `${n} off-road booking${n === 1 ? '' : 's'} waiting for action`;
+    });
+  } catch { /* the badge just stays as it was */ }
+}
+
+function setBanner(text, kind = '') {
+  const b = $('#banner');
+  if (!b) return;
+  b.hidden = !text;
+  b.textContent = text || '';
+  b.dataset.kind = kind;
+}
+
+function setSyncState(text) {
+  const el = $('.sync-state');
+  if (el) el.textContent = text;
+}
+
+// ---- Clashes: the same thing changed by two people at once ----
+function describeClash(c) {
+  const s = session.store.state;
+  if (c.coll === 'alloc' || c.coll === 'post') {
+    const [vid, date] = c.rec.split('|');
+    const v = s.vehicles.get(vid);
+    return `${c.coll === 'alloc' ? 'the plan' : 'the posting'} for ${v?.fleetNumber || 'a vehicle'} on ${fmtDate(date, 'dm')}`;
+  }
+  const r = s[c.coll]?.get(c.rec);
+  const label = r?.fleetNumber || r?.name || r?.code || c.coll;
+  return `the ${c.field} of ${label}`;
+}
+
+const show = (v) => (v == null || v === '' ? '(blank)' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+function showClashes(clashes) {
+  const me = session.store.me.id;
+  const time = (iso) => new Date(iso).toTimeString().slice(0, 5);
+  const rows = clashes.slice(0, 20).map((c, i) => {
+    const mineLost = c.earlier.by === me;
+    const other = session.store.memberName(mineLost ? c.later.by : c.earlier.by);
+    const text = mineLost
+      ? `${other} changed ${describeClash(c)} at ${time(c.later.at)}, just after you. Theirs (${show(c.later.value)}) is kept; yours was ${show(c.earlier.value)}.`
+      : `${other} changed ${describeClash(c)} at ${time(c.earlier.at)}, just before you. Yours (${show(c.later.value)}) is kept; theirs was ${show(c.earlier.value)}.`;
+    return `<li><p>${esc(text)}</p><button type="button" class="btn btn-sm" data-undo="${i}">${mineLost ? 'Put mine back' : 'Use theirs instead'}</button></li>`;
+  }).join('');
+  const d = dialog('Changed by two people at once', `<p class="muted">Nothing is lost: both changes are kept in the team folder. The later one is showing.</p><ul class="clash-list">${rows}</ul>`, {
+    actions: '<button value="ok" class="btn btn-primary">OK</button>',
+  });
+  d.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-undo]');
+    if (!b) return;
+    const c = clashes[Number(b.dataset.undo)];
+    session.store.commit('clash.choose', [[c.coll, c.rec, { [c.field]: c.earlier.value }]]);
+    session.changed({ type: c.coll === 'alloc' ? 'plan' : c.coll === 'post' ? 'postings' : 'setup' }, 'local');
+    b.replaceWith(Object.assign(document.createElement('span'), { className: 'small muted', textContent: 'Done' }));
+  });
+  d.closed.then(() => session.store.acknowledgeClashes(clashes));
+}
+
+// ---- Backups ----
+function downloadBackup() {
+  const { store } = session;
+  const snap = makeSnapshot({ state: store.state, upTo: store.upTo, by: store.me.id });
+  const name = `${state.meta.organisation.slug}-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  saveFile(name, JSON.stringify(snap), 'application/json');
+  toast(`Saved ${name}`, 'success');
+}
+
+async function switchFleet() {
+  removeEventListener('fleet:changed', onChanged);
+  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  await session?.stop();
+  session = null;
+  boot({ choose: true });
+}
+
+// ---- Opening ----
+async function opened(s) {
+  session = s;
+  await loadMeta();
+  renderShell();
+  updateBadges();
+
+  s.addEventListener('clashes', (e) => showClashes(e.detail));
+  s.addEventListener('status', (e) => {
+    const d = e.detail;
+    if ('saveError' in d) {
+      setBanner(d.saveError
+        ? `Your changes could not be saved to the team folder (${d.saveError.message}). They are kept in this browser and will be saved when the folder can be written again.`
+        : '', d.saveError ? 'warn' : '');
+    }
+    if (d.readError) setBanner(`The team folder cannot be read right now (${d.readError.message}). Check it is still synced, then reload.`, 'warn');
+    if (d.publishError) setSyncState('Spreadsheet not published - is it open in Excel on this computer?');
+    if (d.published) setSyncState(`Published ${d.published.at.toTimeString().slice(0, 5)}`);
+  });
+  onChanged = (e) => {
+    if (e.detail.type === 'setup') loadMeta().then(() => { $('.brand span').textContent = state.meta.organisation.name; }).catch(() => {});
+    if (e.detail.type === 'offroad' || e.detail.source === 'remote') updateBadges();
+    if (e.detail.source === 'remote') setSyncState(`Updated ${new Date().toTimeString().slice(0, 5)}`);
+  };
+  addEventListener('fleet:changed', onChanged);
+  s.start();
+  if (currentRoute() === '#/' || currentRoute() === '#/start') replaceRoute('#/plan');
+  route();
+}
+
+async function boot(opts = {}) {
+  document.body.dataset.view = 'start';
+  await renderStart($('#app'), { onOpened: opened, ...opts });
+}
+
+onRoute(route);
+
+const theme = prefs.get('theme');
+if (theme) document.documentElement.dataset.theme = theme;
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) {
+          toast('A new version of Fleet is available - reload to update', 'info', 8000);
+        }
+      });
+    });
+  }).catch(() => { /* no offline copy; the app still works */ });
+}
+
+// Exposed for the browser console while testing; nothing in the app uses it.
+Object.defineProperty(window, 'fleetSession', { get: () => session });
+
+boot();

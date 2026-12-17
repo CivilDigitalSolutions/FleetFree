@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- Fleet never talks to a server: connect-src 'none' stops the page from sending or fetching any data.
+         Everything stays in this browser or in the team folder on this computer. -->
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'" />
+    <title>Fleet</title>
+    <meta name="description" content="Free fleet planning in your browser: which vehicle goes where each day, off-road bookings and tracked items. Your data stays on your computer or in your own SharePoint." />
+    <meta name="theme-color" content="#1f4e79" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1720" media="(prefers-color-scheme: dark)" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="stylesheet" href="css/app.css" />
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <div id="app"><div class="loading" aria-busy="true">Loading…</div></div>
+    <noscript>Fleet needs JavaScript turned on.</noscript>
+  </body>
+</html>
